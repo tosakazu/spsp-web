@@ -268,7 +268,7 @@ export class MemStore {
   async listReportAutoStartDue(nowMs, sinceMs) {
     this._rep();
     return this.reportEvents.filter((x) => { let op = 0; try { op = Number(JSON.parse(x.settings || '{}').opens_ms) || 0; } catch (_) { op = 0; }
-      return x.status === 'active' && x.kind === 'startgg' && !x.ended_ms && !x.auto_start_ms && x.expires_ms >= nowMs && op > x.created_ms && op <= nowMs && op >= sinceMs; })
+      return x.status === 'active' && x.kind === 'startgg' && !x.ended_ms && !x.auto_start_ms && x.expires_ms >= nowMs && op > 0 && op <= nowMs && Math.max(op, x.created_ms) >= sinceMs; })
       .map((x) => x.code);
   }
   async setReportAutoStart(code, v) { for (const x of this.reportEvents) if (x.code === code) { x.auto_start_ms = v.ms; x.auto_start_tries = v.tries; x.auto_start_note = v.note; } }

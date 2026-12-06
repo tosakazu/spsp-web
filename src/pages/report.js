@@ -1388,6 +1388,7 @@ function settingsFormHtml(s, kind) {
   return `<div class="rp-settings">
     <label>${escapeHtml(i18n('report.set.opens'))}
       <input type="datetime-local" data-set-open value="${escapeHtml(toLocalInput(s && s.opens_ms))}"></label>
+      <span class="rp-muted" data-set-open-note hidden></span>
     <label>${escapeHtml(i18n('report.set.top_cut'))}
       <select data-set-top>${topOptions(tc, null)}</select></label>
       <span class="rp-muted rp-top-note" data-set-top-note hidden></span>
@@ -1774,10 +1775,11 @@ function autoStartText() {
   const op = ev && ev.settings ? ev.settings.opens_ms : 0;
   const au = (ev && ev.auto_start) || { ms: 0, tries: 0, note: '', eligible: false };
   if (!op || !au.eligible) return i18n('report.admin.not_started_help');
+  const from = au.from || op;   // 開始時刻を過ぎてから受付を始めたときは、始めた時刻から数える
   if (Date.now() < op) return i18n('report.admin.auto_start_wait', { t: fmtOpen(op) });
   // AUTO_START_TRIES (worker/src/api/report.ts) 回失敗して諦めた
   if (au.ms && au.tries >= 3) return i18n('report.admin.auto_start_failed', { note: au.note });
-  if (Date.now() - op > 30 * 60 * 1000 && !au.ms) return i18n('report.admin.not_started_help');
+  if (Date.now() - from > 30 * 60 * 1000 && !au.ms) return i18n('report.admin.not_started_help');
   return i18n('report.admin.auto_start_soon');
 }
 async function watchNotStarted() {
@@ -2876,7 +2878,16 @@ async function renderSetup() {
   for (const t of tours) for (const e of t.events || []) startOf.set(e.slug || String(e.id), e.startAt || t.startAt || null);
   const entrantsOf = new Map();
   for (const t of tours) for (const e of t.events || []) if (e.entrants) entrantsOf.set(e.slug || String(e.id), e.entrants);
-  const setOpen = (sec) => { const op = root.querySelector('[data-set-open]'); if (op) op.value = sec ? toLocalInput(sec * 1000) : ''; };
+  // 開始時刻を過ぎているときは、受付を始めるとすぐブラケットを開始することを先に知らせる (2026-12-06)
+  const openNote = () => {
+    const op = root.querySelector('[data-set-open]'); const nt = root.querySelector('[data-set-open-note]');
+    if (!op || !nt) return;
+    const ms = fromLocalInput(op.value);
+    nt.hidden = !(ms && ms <= Date.now());
+    nt.textContent = nt.hidden ? '' : i18n('report.set.opens_past');
+  };
+  const setOpen = (sec) => { const op = root.querySelector('[data-set-open]'); if (op) op.value = sec ? toLocalInput(sec * 1000) : ''; openNote(); };
+  { const op = root.querySelector('[data-set-open]'); if (op) { op.addEventListener('input', openNote); op.addEventListener('change', openNote); } }
   const drawFt = (ft) => {
     ftBox.innerHTML = PHASES.length ? PHASES.map((ph) => ftPhaseHtml(ph, ft && ft[ph.key])).join('') : `<p class="rp-muted">${escapeHtml(i18n('report.ft.no_phases'))}</p>`;
     wireFt(ftBox);

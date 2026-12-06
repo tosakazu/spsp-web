@@ -1446,11 +1446,23 @@ test('開始時刻にブラケットを自動で開始: 時刻の前は何もし
   // 遅れすぎ (開始時刻から AUTO_START_LATE_MS 超え) は対象外
   await e.store.setReportAutoStart(e.code, { ms: 0, tries: 0, note: '' });
   assert.strictEqual(await run(opens + AUTO_START_LATE_MS + 1), null);
-  // 開始時刻が受付を始めたより前 (= 時刻を決めていない・過去の時刻) は対象外
-  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false, opens_ms: t0 - 60e3 } })).ok);
-  assert.strictEqual(await run(t0), null);
+  // 開始時刻を過ぎてから受付を始めた: 始めた時刻から数えて、すぐ開始する (2026-12-06)。始めてから AUTO_START_LATE_MS を超えたら対象外
+  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false, opens_ms: t0 - 2 * 3600e3 } })).ok);
+  const created = (await e.store.getReportEvent(e.code)).created_ms;
   const adm2 = await e.call({ action: 'report_admin', token: TO, code: e.code });
-  assert.strictEqual(adm2.report.auto_start.eligible, false);
+  assert.deepStrictEqual([adm2.report.auto_start.eligible, adm2.report.auto_start.from], [true, created]);
+  assert.strictEqual(await run(created + AUTO_START_LATE_MS + 1), null);
+  groupState = 1; mode = 'ok';
+  const n1 = probes.filter((x) => x === 'start').length;
+  const late = await run(created + 60e3);
+  assert.match(late.note, /A1:started/);
+  assert.strictEqual(probes.filter((x) => x === 'start').length, n1 + 1);
+  // 開始時刻を決めていない受付は対象外
+  await e.store.setReportAutoStart(e.code, { ms: 0, tries: 0, note: '' });
+  groupState = 1;
+  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false } })).ok);
+  assert.strictEqual(await run(created + 2 * 60e3), null);
+  assert.strictEqual((await e.call({ action: 'report_admin', token: TO, code: e.code })).report.auto_start.eligible, false);
 });
 
 test('運営の大会一覧: 新しい順に読み、開始が 4 日より前の大会が出たページで止める (全件は読まない、2026-11-06)', async () => {
