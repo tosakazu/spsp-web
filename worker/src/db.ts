@@ -418,10 +418,11 @@ export class D1Store implements Store {
     await this.db.prepare('UPDATE report_events SET managers = ? WHERE code = ?').bind(managers, code).run();
   }
 
+  // 基準 = 開始時刻と受付を始めた時刻の遅いほう (開始時刻を過ぎてから受付を始めたら、始めた時刻から数える。2026-12-06)
   async listReportAutoStartDue(nowMs: number, sinceMs: number): Promise<string[]> {
     const r = await this.db.prepare(
       "SELECT code, CAST(json_extract(settings, '$.opens_ms') AS INTEGER) AS op, created_ms FROM report_events " +
-      "WHERE status = 'active' AND kind = 'startgg' AND ended_ms = 0 AND auto_start_ms = 0 AND expires_ms >= ? AND op > created_ms AND op <= ? AND op >= ? ORDER BY op LIMIT 5")
+      "WHERE status = 'active' AND kind = 'startgg' AND ended_ms = 0 AND auto_start_ms = 0 AND expires_ms >= ? AND op > 0 AND op <= ? AND MAX(op, created_ms) >= ? ORDER BY op LIMIT 5")
       .bind(nowMs, nowMs, sinceMs).all<{ code: string }>();
     return (r.results || []).map((x) => x.code);
   }

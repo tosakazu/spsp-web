@@ -94,8 +94,9 @@ function publicOf(ev: ReportEventRow, now: number) {
   return {
     code: ev.code, kind: ev.kind, name: ev.name, slug: ev.slug, event_id: ev.event_id, tournament_id: ev.tournament_id, class_id: ev.class_id,
     expires_ms: ev.expires_ms, active: ev.status === 'active' && ev.expires_ms >= now && !!ev.token_enc, settings: parseSettings(ev.settings),
-    // eligible = 開始時刻を受付を始めたより後に決めてある (= 自動開始の対象。runReportAutoStart と同じ条件)
-    auto_start: { ms: ev.auto_start_ms || 0, tries: ev.auto_start_tries || 0, note: ev.auto_start_note || '', eligible: (parseSettings(ev.settings).opens_ms || 0) > ev.created_ms },
+    // eligible = 開始時刻を決めてある (= 自動開始の対象)。from = 自動開始の基準 (開始時刻と受付を始めた時刻の遅いほう。runReportAutoStart と同じ)
+    auto_start: { ms: ev.auto_start_ms || 0, tries: ev.auto_start_tries || 0, note: ev.auto_start_note || '', eligible: (parseSettings(ev.settings).opens_ms || 0) > 0,
+      from: Math.max(parseSettings(ev.settings).opens_ms || 0, ev.created_ms) },
   };
 }
 
@@ -1280,8 +1281,9 @@ export async function handleReportAdmin(cfg: Config, store: Store, fetchFn: Fetc
 }
 
 // ── 開始時刻にブラケットを自動で開始 (2026-11-05) ───────────────────────────
-// Worker の定期実行 (毎分) から。受付の開始時刻 (settings.opens_ms) を受付を始めたより後に決めてあり、その時刻を過ぎた
-// (AUTO_START_LATE_MS まで。それより遅れたら運営が自分で始める) start.gg の受付で、最初のフェーズの未開始のブロックを
+// Worker の定期実行 (毎分) から。受付の開始時刻 (settings.opens_ms) を過ぎた start.gg の受付で、最初のフェーズの未開始のブロックを
+// 始める。開始時刻を過ぎてから受付を始めたときは、始めた時刻から数える (2026-12-06。それまでは対象外で、運営が総当たりの全試合を
+// 手で試合中にしていた)。基準の時刻から AUTO_START_LATE_MS まで (それより遅れたら運営が自分で始める)。
 // probeStartBracket と同じ手順で始める。1 回に 1 受付・AUTO_START_GROUPS ブロックまで (start.gg の呼び出し数を抑える。残りは次の回)。
 // 始まらなかった・エラーのブロックがあれば次の回にやり直し、AUTO_START_TRIES 回で諦める (運営の画面に結果を出す)。
 export const AUTO_START_LATE_MS = 30 * 60 * 1000;

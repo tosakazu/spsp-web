@@ -2657,6 +2657,7 @@ window.SPSP_I18N.en = {
   'report.manual.tag_playing': 'playing',
   'report.set.top_cut': 'Players can report until',
   'report.set.opens': 'Reporting opens',
+  'report.set.opens_past': 'This time has already passed. When you open reporting, SPSP will start the bracket right away (set a later time if you do not want it started yet).',
   'report.gate.not_open': 'Reporting opens {t}',
   'report.setup.ft_pick': 'Pick an event to set this per phase.',
   'report.preset.loaded_setup2': 'Loaded "{name}".',

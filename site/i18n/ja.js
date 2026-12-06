@@ -2710,6 +2710,7 @@ window.SPSP_I18N.ja = {
   'report.manual.tag_playing': '試合中',
   'report.set.top_cut': '選手が報告できる範囲',
   'report.set.opens': '受付の開始',
+  'report.set.opens_past': 'この時刻を過ぎています。受付を始めると、SPSP がすぐにブラケットを自動で開始します (まだ始めたくないときは、先の時刻にしてください)。',
   'report.gate.not_open': '結果報告は {t} から受け付けます',
   'report.setup.ft_pick': 'イベントを選ぶと、フェーズごとに設定できます。',
   'report.preset.loaded_setup2': '「{name}」を入れました。',
