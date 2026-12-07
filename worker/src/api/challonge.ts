@@ -235,7 +235,8 @@ export function challongeErrorText(json: unknown): string {
       if (typeof e === 'string') parts.push(e);
       else if (e && typeof e === 'object') {
         const o = e as { detail?: unknown; title?: unknown };
-        const t = typeof o.detail === 'string' ? o.detail : typeof o.title === 'string' ? o.title : '';
+        // detail が入れ子のこともある (試合の報告の 422: {"1":{"participant_id":["must be an integer"]}})
+        const t = typeof o.detail === 'string' ? o.detail : o.detail && typeof o.detail === 'object' ? JSON.stringify(o.detail) : typeof o.title === 'string' ? o.title : '';
         if (t) parts.push(t);
       }
     }
