@@ -60,6 +60,34 @@ export class MemStore {
     return true;
   }
 
+  // ── スマッチとの連携 ──
+  async getPartnerSync(name) { const r = (this.partnerSync ||= new Map()).get(name); return r ? { ...r } : null; }
+  async putPartnerSync(name, patch) {
+    const m = (this.partnerSync ||= new Map());
+    m.set(name, { ok_ms: 0, try_ms: 0, fails: 0, n: 0, error: '', meta: '', ...(m.get(name) || {}), ...patch });
+  }
+  async listSmatchPlayers() { return [...(this.smatch ||= new Map()).values()].map((r) => ({ discriminator: r.discriminator, uid: r.uid, linked: r.linked, data: r.data })); }
+  async applySmatchImport(upserts, unlink, ts) {
+    const m = (this.smatch ||= new Map());
+    for (const u of upserts) m.set(u.discriminator, { ...u, linked: 1, first_seen: (m.get(u.discriminator) || {}).first_seen || ts, updated_at: ts });
+    for (const d of unlink) { const r = m.get(d); if (r) { r.linked = 0; r.updated_at = ts; } }
+  }
+  async countSmatchSeason(id) { return [...(this.smatchSeasonStats ||= new Map()).keys()].filter((k) => k.startsWith(id + '|')).length; }
+  async putSmatchSeason(season, rows, ts) {
+    const s = (this.smatchSeasons ||= new Map());
+    s.set(season.id, { name: season.name, first_seen: (s.get(season.id) || {}).first_seen || ts, last_seen: ts });
+    const m = (this.smatchSeasonStats ||= new Map());
+    for (const r of rows) m.set(season.id + '|' + r.discriminator, { ...r, updated_at: ts });
+  }
+  async getSmatchForUid(uid) {
+    const r = [...(this.smatch ||= new Map()).values()].find((x) => x.uid === Number(uid) && x.linked);
+    if (!r) return null;
+    const s = (this.partnerSync ||= new Map()).get('smatch_import');
+    return { data: r.data, meta: s ? s.meta : '', ok_ms: s ? s.ok_ms : 0, profile: (this.profiles ||= new Map()).get(String(uid)) ?? null };
+  }
+  async getProfileSettings(uid) { return (this.profiles ||= new Map()).get(String(uid)) ?? null; }
+  async putProfileSettings(uid, settings) { (this.profiles ||= new Map()).set(String(uid), settings); }
+
   async getCardSettings(uid) {
     const r = this.cards.get(String(uid));
     return r ? { ...r } : null;
@@ -92,7 +120,7 @@ export class MemStore {
     if (mine.some((r) => r.ts_ms > g.nowMs - g.minIntervalMs)) return { status: 'rate_limited' };
     if (mine.filter((r) => r.day === g.dayKey).length >= g.maxPerDay) return { status: 'rate_limited' };
     const id = this.classes.length + 1;
-    this.classes.push({ ...row, id, status: 'waiting' });
+    this.classes.push({ ...row, challonge_app: row.challonge_app || 0, id, status: 'waiting' });
     return { status: 'ok', id };
   }
 
@@ -100,7 +128,21 @@ export class MemStore {
     return this.classes.filter((r) => r.counted === 1 && r.status === 'waiting').map((r) => ({
       id: r.id, parent_event_id: r.parent_event_id, parent_tournament_id: r.parent_tournament_id, class_letter: r.class_letter,
       name: r.name, challonge_id: r.challonge_id, challonge_url: r.challonge_url, created_at: r.created_at,
+      challonge_app: r.challonge_app || 0,
     }));
+  }
+
+  async classAppOfTournament(tournamentId) {
+    const rows = this.classes.filter((r) => r.parent_tournament_id === tournamentId && r.status !== 'deleted');
+    return rows.length ? rows[rows.length - 1].challonge_app || 0 : null;
+  }
+
+  async classAppLoads(sinceMs) {
+    const m = new Map();
+    for (const r of this.classes) {
+      if (r.ts_ms >= sinceMs && r.status !== 'deleted') m.set(r.challonge_app || 0, (m.get(r.challonge_app || 0) || 0) + r.entrant_count);
+    }
+    return [...m].map(([app, load]) => ({ app, load }));
   }
 
   async markClassDone(id) {
@@ -113,7 +155,7 @@ export class MemStore {
 
   async getClassBracket(id) {
     const r = this.classes.find((x) => x.id === id);
-    return r ? { id: r.id, parent_event_id: r.parent_event_id, challonge_id: r.challonge_id, registered_by: r.registered_by, status: r.status } : null;
+    return r ? { id: r.id, parent_event_id: r.parent_event_id, challonge_id: r.challonge_id, registered_by: r.registered_by, status: r.status, challonge_app: r.challonge_app || 0 } : null;
   }
 
   async listClassMine(userId, sinceMs) {
@@ -121,7 +163,7 @@ export class MemStore {
       .sort((a, b) => b.id - a.id).map((r) => ({
         id: r.id, parent_event_id: r.parent_event_id, parent_tournament_id: r.parent_tournament_id, class_letter: r.class_letter,
         name: r.name, challonge_id: r.challonge_id, challonge_url: r.challonge_url, counted: r.counted === 1, status: r.status,
-        created_at: r.created_at, entrant_count: r.entrant_count,
+        created_at: r.created_at, entrant_count: r.entrant_count, challonge_app: r.challonge_app || 0,
       }));
   }
 
@@ -226,7 +268,7 @@ export class MemStore {
   async listReportAutoStartDue(nowMs, sinceMs) {
     this._rep();
     return this.reportEvents.filter((x) => { let op = 0; try { op = Number(JSON.parse(x.settings || '{}').opens_ms) || 0; } catch (_) { op = 0; }
-      return x.status === 'active' && x.kind === 'startgg' && !x.ended_ms && !x.auto_start_ms && x.expires_ms >= nowMs && op > x.created_ms && op <= nowMs && op >= sinceMs; })
+      return x.status === 'active' && x.kind === 'startgg' && !x.ended_ms && !x.auto_start_ms && x.expires_ms >= nowMs && op > 0 && op <= nowMs && Math.max(op, x.created_ms) >= sinceMs; })
       .map((x) => x.code);
   }
   async setReportAutoStart(code, v) { for (const x of this.reportEvents) if (x.code === code) { x.auto_start_ms = v.ms; x.auto_start_tries = v.tries; x.auto_start_note = v.note; } }

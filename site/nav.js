@@ -101,6 +101,7 @@ import SpspMyNotice from './js/my_notice.js';   // 本人へのお知らせ (順
     if (/\/pref\/ranking(\.html)?$/.test(p)) return 'pref-ranking';
     if (/\/pref\//.test(p))          return 'pref-list';
     if (/\/events\//.test(p))        return 'events';
+    if (/\/upcoming\//.test(p))      return 'upcoming';
     if (/\/sim\//.test(p))           return 'sim';
     if (/\/blog\//.test(p))          return 'blog';
     if (/\/news\//.test(p))          return 'news';
@@ -110,7 +111,7 @@ import SpspMyNotice from './js/my_notice.js';   // 本人へのお知らせ (順
     return 'ranking';
   }
   const cur = currentPage();
-  const isRanking = cur === 'ranking' || cur === 'local-series' || cur === 'local-ranking' || cur === 'char-list' || cur === 'char-ranking' || cur === 'pref-list' || cur === 'pref-ranking' || cur === 'events' || cur === 'sim';
+  const isRanking = cur === 'ranking' || cur === 'local-series' || cur === 'local-ranking' || cur === 'char-list' || cur === 'char-ranking' || cur === 'pref-list' || cur === 'pref-ranking' || cur === 'events' || cur === 'upcoming' || cur === 'sim';
   const isSeeding = cur === 'seed' || cur === 'seed-upload' || cur === 'priority' || cur === 'class' || cur === 'dupes' || cur === 'report';
   const isMethod  = ['overview', 'details', 'eval', 'math', 'blog'].includes(cur);
 
@@ -155,6 +156,7 @@ import SpspMyNotice from './js/my_notice.js';   // 本人へのお知らせ (順
           <a href="${prefix}c/"${cur === 'char-list' || cur === 'char-ranking' ? ' class="current"' : ''} role="menuitem">${t('nav.ranking.char')}</a>
           <a href="${prefix}pref/"${cur === 'pref-list' || cur === 'pref-ranking' ? ' class="current"' : ''} role="menuitem">${t('nav.ranking.pref')}</a>
           <a href="${prefix}events/"${cur === 'events' ? ' class="current"' : ''} role="menuitem">${t('nav.ranking.events')}</a>
+          ${SITE && SITE.features.upcoming ? `<a href="${prefix}upcoming/"${cur === 'upcoming' ? ' class="current"' : ''} role="menuitem">${t('nav.ranking.upcoming')}</a>` : ''}
           <a href="${prefix}sim/"${cur === 'sim' ? ' class="current"' : ''} role="menuitem">${t('nav.ranking.sim')}</a>
         </div>
       </div>
@@ -449,9 +451,19 @@ import SpspMyNotice from './js/my_notice.js';   // 本人へのお知らせ (順
     trigger.innerHTML = `<span class="nav-user-icon">${USER_SVG_IN}</span>`;
     menu.innerHTML = `<div class="nav-user-name">${escHTML(name)}</div>` +
       `<a href="${prefix}${pageHref('me.html')}" role="menuitem">${t('nav.user.mypage')}</a>` +   // 自分のプレイヤーページへの共通リンク
-      `<a href="${prefix}${pageHref('p/edit.html')}?uid=${uid}" role="menuitem">${t('nav.user.card_edit')}</a>` +
+      `<a class="nav-user-card" href="${prefix}${pageHref('p/edit.html')}?uid=${uid}" role="menuitem">${t('nav.user.card_edit')}</a>` +
       vote +
       `<button type="button" class="nav-logout" role="menuitem">${t('nav.user.logout')}</button>`;
+    // プロフィール編集 (スマッチのレートを出すか、など。p_profile.js): スマッチとの連携が動き出してから、カードを編集の下に出す
+    if (SpspLogin && SpspLogin.smatchReady) {
+      const myId0 = String(sess.user.id);
+      SpspLogin.smatchReady().then((/** @type {boolean} */ ready) => {
+        const now = SpspLogin && SpspLogin.session();
+        if (!ready || !now || String(now.user.id) !== myId0 || menu.querySelector('.nav-user-profile')) return;
+        const card = menu.querySelector('.nav-user-card');
+        if (card) card.insertAdjacentHTML('afterend', `<a class="nav-user-profile" href="${prefix}${pageHref('p/profile.html')}?uid=${uid}" role="menuitem">${t('nav.user.profile_edit')}</a>`);
+      }).catch(() => {});
+    }
     // 開催中の大会: 名前の下 (マイページの上) に「結果報告: 大会」(受付中のもの) と「参加中: 大会」(それ以外)。押すと報告ページ / 自分の速報
     renderMyEvents(menu, String(sess.user.id));
     // 新しい二つ名があれば: アイコンに赤い点、メニューの先頭 (名前の下) に「新しい二つ名」(押すとカードの編集へ。見たら消える)

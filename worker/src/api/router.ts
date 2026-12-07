@@ -21,8 +21,9 @@ import type { Store } from '../store.ts';
 import { handleBracketStructure } from './bracket_sim.ts';
 import { handleBracketShareCreate, handleBracketShareGet } from './bracket_share.ts';
 import { handleCardGet, handleCardPut, handleMe } from './card.ts';
+import { handleHiveeExport, handleProfileGet, handleProfilePut, handleSmatchExport, handleSmatchImportNow, handleSmatchStatus } from './smatch.ts';
 import { handleTitleExport, handleTitleGet, handleTitleSync } from './title_owned.ts';
-import { handleChallongeBegin, handleChallongeMe, handleChallongeToken } from './challonge.ts';
+import { handleChallongeApp, handleChallongeBegin, handleChallongeMe, handleChallongeToken } from './challonge.ts';
 import { handleClassCreate, handleClassDelete, handleClassDone, handleClassMine, handleClassWaitlist } from './class_bracket.ts';
 import { handleCspExport, recordCspReport } from './csp.ts';
 import { handleClientError, logError } from './errlog.ts';
@@ -30,7 +31,7 @@ import { handleExportErrors, handleExportVotes } from './export.ts';
 import { handleLogin, handleLoginHandoff, handleManagerBegin, handleManagerLogin, handleStartggRefresh } from './login.ts';
 import { handleToolLog } from './tool_log.ts';
 import {
-  handleReportAdmin, handleReportRefresh, handleReportAdminFix, handleReportStartBracket, handleReportBegin, handleReportBracket, handleReportProgression, handleReportProgressionOk, handleReportBracketView, handleReportDq, handleReportDqCancel, handleReportHeldExport, handleReportNoshow, handleReportNoshowResolve, handleReportPlayerSets, handleReportStart, handleReportManualCancel, handleReportManualCreate, handleReportPick, handleReportPhases, handleReportEnable, handleReportLogin, handleReportTournaments, handleReportEnableClass, handleReportInfo, handleReportNotices,
+  handleReportAdmin, handleReportRefresh, handleReportAdminFix, handleReportStartBracket, handleReportBegin, handleReportBracket, handleReportProgression, handleReportProgressionOk, handleReportBracketView, handleReportDq, handleReportDqCancel, handleReportHeldExport, handleReportNoshow, handleReportNoshowResolve, handleReportPlayerSets, handleReportStart, handleReportManualCancel, handleReportManualCreate, handleReportPick, handleReportPhases, handleReportEnable, handleReportLogin, handleReportLoginManager, handleReportTournaments, handleReportEnableClass, handleReportInfo, handleReportNotices,
   handleReportPresetDelete, handleReportPresets, handleReportPushKey, handleReportPushSubscribe, handleReportManagerAdd, handleReportManagerRemove, handleReportManagerLookup, handleReportJoin, handleReportPushTest, handleReportPushUnsubscribe, handleReportPresetSave, handleReportSettings, handleReportStop, handleReportSubmit, handleReportView,
 } from './report.ts';
 import type { FetchFn } from './oauth.ts';
@@ -95,7 +96,15 @@ export async function dispatch(ctx: ApiContext, req: unknown): Promise<ApiBody> 
         // ページを開くたびに呼ばれる確認。期限切れは普通に起きるので記録しない。
         return (await handleMe(ctx.cfg, r, now)).body;
       case 'card_get':
-        return (await handleCardGet(ctx.cfg, ctx.store, r)).body;   // 読むだけ (だれでも)。記録しない
+        return (await handleCardGet(ctx.cfg, ctx.store, r, now)).body;   // 読むだけ (だれでも)。記録しない
+      case 'profile_get':
+        return (await handleProfileGet(ctx.cfg, ctx.store, r, now)).body;   // 読むだけ (本人)。記録しない
+      case 'profile_put':
+        res = await handleProfilePut(ctx.cfg, ctx.store, r, now); break;
+      case 'smatch_status':
+        return (await handleSmatchStatus(ctx.cfg, ctx.store, now)).body;
+      case 'smatch_import':
+        res = await handleSmatchImportNow(ctx.cfg, ctx.store, ctx.fetch, ctx.dataFetch, r, now); break;
       case 'title_get':
         return (await handleTitleGet(ctx.store, r)).body;   // 読むだけ (だれでも)。記録しない
       case 'title_sync':
@@ -113,7 +122,9 @@ export async function dispatch(ctx: ApiContext, req: unknown): Promise<ApiBody> 
       case 'class_delete':
         res = await handleClassDelete(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
       case 'challonge_begin':
-        return (await handleChallongeBegin(ctx.cfg, r, now)).body;   // 署名 state を配るだけ。記録しない
+        return (await handleChallongeBegin(ctx.cfg, ctx.store, r, now)).body;   // 署名 state を配るだけ。記録しない
+      case 'challonge_app':
+        return (await handleChallongeApp(ctx.cfg, ctx.store, r, now)).body;     // 読むだけ (だれでも)。記録しない
       case 'challonge_me':
         res = await handleChallongeMe(ctx.fetch, r); break;
       case 'challonge_token':
@@ -123,6 +134,8 @@ export async function dispatch(ctx: ApiContext, req: unknown): Promise<ApiBody> 
         return (await handleReportBegin(ctx.cfg, r, now)).body;   // 署名 state を配るだけ。記録しない
       case 'report_login':
         res = await handleReportLogin(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
+      case 'report_login_manager':
+        res = await handleReportLoginManager(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
       case 'report_tournaments':
         res = await handleReportTournaments(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
       case 'report_enable':
@@ -252,7 +265,7 @@ async function logIfFailed(ctx: ApiContext, action: string, req: Record<string, 
   }
   // note は理由の符号だけ (start.gg / Challonge のキー・トークンは note にも入らない)
   const NOTE_ACTIONS = ['login', 'manager_login', 'post', 'card_put', 'title_sync', 'title_export', 'class_create', 'class_mine', 'class_delete', 'challonge_token', 'challonge_me', 'tool_log',
-    'report_login', 'report_tournaments', 'report_enable', 'report_enable_class', 'report_submit', 'report_admin_fix', 'report_settings', 'report_stop', 'report_manager_add', 'report_manager_remove', 'report_join', 'report_manual_create', 'report_manual_cancel', 'report_dq', 'report_dq_cancel', 'report_noshow_resolve', 'report_start_bracket', 'report_progression_ok', 'bracket_share_create'];
+    'report_login', 'report_login_manager', 'report_tournaments', 'report_enable', 'report_enable_class', 'report_submit', 'report_admin_fix', 'report_settings', 'report_stop', 'report_manager_add', 'report_manager_remove', 'report_join', 'report_manual_create', 'report_manual_cancel', 'report_dq', 'report_dq_cancel', 'report_noshow_resolve', 'report_start_bracket', 'report_progression_ok', 'bracket_share_create'];
   const note = NOTE_ACTIONS.includes(action) ? String(res.note || '') : '';
   await logError(ctx.cfg, ctx.store, 'server', action, res.body.error.code, uid, note, now);
 }
@@ -314,6 +327,16 @@ export async function handleApiRequest(ctx: ApiContext, request: Request): Promi
       const body = await dispatch(ctx, { action: 'title_get', uid: url.searchParams.get('uid') || '', lang: url.searchParams.get('lang') || '' });
       return jsonResponse(body, body.ok ? 'public, max-age=60' : 'no-store');
     }
+    // スマッチとの受け渡し (api/smatch.ts)。一覧は Bearer トークン、状態はだれでも (経過時間と件数だけ)
+    if (sub === 'partner/smatch/players') {
+      return handleSmatchExport(ctx.cfg, ctx.store, ctx.dataFetch, request.headers.get('authorization'), ctx.now());
+    }
+    if (sub === 'partner/hivee/players') {
+      return handleHiveeExport(ctx.cfg, ctx.store, ctx.dataFetch, request.headers.get('authorization'), ctx.now());
+    }
+    if (sub === 'partner/smatch/status') {
+      return jsonResponse(await dispatch(ctx, { action: 'smatch_status' }));
+    }
     if (sub === 'card') {
       const body = await dispatch(ctx, { action: 'card_get', uid: url.searchParams.get('uid') || '' });
       return jsonResponse(body, body.ok ? 'public, max-age=60' : 'no-store');
@@ -361,7 +384,7 @@ export async function handleApiRequest(ctx: ApiContext, request: Request): Promi
   // POST /api/<action> は body に action が無ければパスから補う (同じ名前を使う)。
   if (sub && req && typeof req === 'object' && !Array.isArray(req)
       && (req as Record<string, unknown>).action === undefined) {
-    (req as Record<string, unknown>).action = sub;
+    (req as Record<string, unknown>).action = sub === 'partner/smatch/import' ? 'smatch_import' : sub;
   }
   if (sub === 'title_sync' && text.length > MAX_BODY_BYTES
       && !(req && typeof req === 'object' && (req as Record<string, unknown>).action === 'title_sync')) {

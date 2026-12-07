@@ -3,6 +3,7 @@
 //   SPSP 側にアカウントは持たない: 名前などは start.gg のまま。セッションは Worker が署名したトークン (js/auth.js が localStorage に置く)。
 //   session()        今のセッション ({ token, user: { id, slug, gamerTag }, exp }) か null
 //   startLogin()     start.gg へ (戻り先 = 今のページ。戻ると ?login=1 が付く)
+//   adopt(s)         サーバが返したセッション ({ token, user, exp }) をこのブラウザのログインにする (結果報告: シード作成のログインの使い回し)
 //   logout()         セッションを消す (サーバは状態を持たないので、ブラウザから消すだけ)
 //   verify()         サーバでトークンを確かめ、無効 (期限切れ・鍵の入れ替え) なら消す。1 ページ 1 回
 //   isSelf(uid)      ログインしている人がこの選手か (選手 ID = start.gg のユーザー ID)
@@ -38,10 +39,38 @@ export async function api(body) {
 const listeners = new Set();
 const notify = () => listeners.forEach(fn => { try { fn(); } catch (e) { /* 他の購読者は続ける */ } });
 /** @param {() => void} fn */
+/** @type {Promise<boolean> | null} */
+let smatchReadyP = null;
+/** スマッチとの連携が動いているか (一覧を一度でも取り込めたか。GET /api/partner/smatch/status の ready)。
+ *  動き出すまでは「プロフィール編集」への入口 (人型のメニュー・カード編集) を出さない。結果は 1 時間おぼえる (タブごと)
+ *  @returns {Promise<boolean>} */
+export function smatchReady() {
+  if (smatchReadyP) return smatchReadyP;
+  smatchReadyP = (async () => {
+    if (!apiAvailable()) return false;
+    const KEY = 'spsp_smatch_ready';
+    try {
+      const c = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+      if (c && typeof c.v === 'boolean' && Date.now() - c.t < 3600e3) return c.v;
+    } catch (e) { /* 使えなければ読みに行く */ }
+    try {
+      const r = await fetch(CFG.GAS_ENDPOINT + '/partner/smatch/status');
+      const j = r.ok ? await r.json() : null;
+      const v = !!(j && j.ok && j.ready);
+      try { sessionStorage.setItem(KEY, JSON.stringify({ v, t: Date.now() })); } catch (e) { /* おぼえられなくてもよい */ }
+      return v;
+    } catch (e) { return false; }
+  })();
+  return smatchReadyP;
+}
+
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => { if (e.key === SpspAuth.KEY) notify(); });   // 別のタブでのログイン・ログアウト
 }
+
+/** @param {{ token: string, user: any, exp?: number | null }} s */
+export function adopt(s) { SpspAuth.save(s); notify(); }
 
 // ログアウトでは start.gg のトークン (js/startgg_identity.js の KEY。import すると循環するので名前で消す) も消す
 export function logout() {
@@ -166,7 +195,7 @@ if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
   }
 }
 
-const API = { session, startLogin, logout, verify, isSelf, onChange, apiAvailable, openEdit, api, claimHandoff, HANDOFF_KEY };
+const API = { session, startLogin, adopt, logout, verify, isSelf, onChange, apiAvailable, openEdit, api, claimHandoff, smatchReady, HANDOFF_KEY };
 // ほかの共通モジュールと同じく window にも置く (テストが古典 script の形で読むときは import がグローバル参照になるため)
 if (typeof window !== 'undefined') {
   /** @type {any} */ (window).SpspLogin = API;

@@ -26,12 +26,12 @@
  */
 import type { Config } from '../config.ts';
 import {
-  REPORTER_SCOPE, REPORT_ADMIN_MAX_PER_DAY, REPORT_MAX_OPEN_MS, REPORT_MAX_PER_DAY, REPORT_MIN_INTERVAL_MS,
+  MANAGER_SCOPE, REPORTER_SCOPE, REPORT_ADMIN_MAX_PER_DAY, REPORT_MAX_OPEN_MS, REPORT_MAX_PER_DAY, REPORT_MIN_INTERVAL_MS,
   REPORT_GRANT_MS, REPORT_MIN_OPEN_MS,
 } from '../config.ts';
 import type { ReportDqRow, ReportEventRow, ReportManualRow, ReportSetRow, ReportStartRow, Store } from '../store.ts';
 import { checkStartggAdmin, startggCurrentUser, startggGql } from './class_bracket.ts';
-import { challongeApi } from './challonge.ts';
+import { MSG_WRONG_APP, challongeApi, tokenApp } from './challonge.ts';
 import { handleManagerBegin, logLogin } from './login.ts';
 import type { FetchFn } from './oauth.ts';
 import { checkSnap, projectFull, snapHasStructure } from './report_bracket.ts';
@@ -40,7 +40,7 @@ import { exchangeCodeForToken, fetchCurrentUser, oauthErrorMessage, refreshAcces
 import { openJson, sealJson } from './report_crypto.ts';
 import type { CData, CMatch, ChCtx } from './report_challonge.ts';
 import { cSetOf, challongeData, challongeProvider } from './report_challonge.ts';
-import type { Decision, Latest, NSet, ReportState, Result, Side } from './report_logic.ts';
+import type { ApplyMode, Decision, Latest, NSet, ReportState, Result, Side } from './report_logic.ts';
 import { managersOf, MANAGERS_MAX } from './report_logic.ts';
 import type { ManagerRole, ReportManager } from './report_logic.ts';
 import { adminDecision, applyDelayMs, ftOf, mergeResults, parsePreset, parseResult, parseSettings, playerGate, presetName, PRESETS_MAX, reconcile, score } from './report_logic.ts';
@@ -63,7 +63,8 @@ const MSG_LOGIN = 'ログインが切れています。もう一度ログイン�
 const MSG_CLOSED = 'この大会の結果報告の受付は終わっています。結果は運営に伝えてください。';
 
 /** 暗号化して置くトークン */
-interface Sealed { at: string; rt: string | null; exp: number }
+/** sc = トークンをもらったときの scope (更新のときも同じ値が要る)。無ければ REPORTER_SCOPE (大会運営用のログインを使い回したときだけ MANAGER_SCOPE) */
+interface Sealed { at: string; rt: string | null; exp: number; sc?: string }
 
 /** 報告ページの URL に入る 10 文字 (紛らわしい字を除く) */
 export function newReportCode(): string {
@@ -93,8 +94,9 @@ function publicOf(ev: ReportEventRow, now: number) {
   return {
     code: ev.code, kind: ev.kind, name: ev.name, slug: ev.slug, event_id: ev.event_id, tournament_id: ev.tournament_id, class_id: ev.class_id,
     expires_ms: ev.expires_ms, active: ev.status === 'active' && ev.expires_ms >= now && !!ev.token_enc, settings: parseSettings(ev.settings),
-    // eligible = 開始時刻を受付を始めたより後に決めてある (= 自動開始の対象。runReportAutoStart と同じ条件)
-    auto_start: { ms: ev.auto_start_ms || 0, tries: ev.auto_start_tries || 0, note: ev.auto_start_note || '', eligible: (parseSettings(ev.settings).opens_ms || 0) > ev.created_ms },
+    // eligible = 開始時刻を決めてある (= 自動開始の対象)。from = 自動開始の基準 (開始時刻と受付を始めた時刻の遅いほう。runReportAutoStart と同じ)
+    auto_start: { ms: ev.auto_start_ms || 0, tries: ev.auto_start_tries || 0, note: ev.auto_start_note || '', eligible: (parseSettings(ev.settings).opens_ms || 0) > 0,
+      from: Math.max(parseSettings(ev.settings).opens_ms || 0, ev.created_ms) },
   };
 }
 
@@ -170,6 +172,30 @@ export async function handleReportLogin(cfg: Config, store: Store, fetchFn: Fetc
   return ok({ token, user: { id: user.id, slug: user.slug, gamerTag: user.gamerTag }, exp: sess ? sess.exp : null });
 }
 
+/** action: "report_login_manager" { grant } — 大会運営用のログイン (シード作成・下位クラス作成、manager_login) を運営のログインとして使う (2026-11-17)。
+ *  grant は manager_login が返した封 (Worker の鍵で暗号化、ブラウザは作れない・読めない)。開けて、トークンが今も本人のものか start.gg に確かめてから預かる。
+ *  切れていれば更新用トークンで延長。だめなら no_grant (画面は普段の運営のログインを出す) */
+export async function handleReportLoginManager(cfg: Config, store: Store, fetchFn: FetchFn, req: Record<string, unknown>, now: number): Promise<HandlerResult> {
+  if (typeof req.grant !== 'string' || !req.grant || req.grant.length > 8192) return err('bad_request', 'ログインの情報がありません。');
+  const g = await openJson<{ k?: string; uid?: string; at?: string; rt?: string | null; exp?: number }>(cfg, req.grant);
+  if (!g || g.k !== 'mgr' || !g.uid || !g.at) return err('no_grant', MSG_GRANT, 'unreadable');
+  let sealed: Sealed = { at: g.at, rt: g.rt ?? null, exp: Number(g.exp) || 0, sc: MANAGER_SCOPE };
+  if (sealed.exp - now < 10 * 60 * 1000) {
+    if (!sealed.rt) return err('no_grant', MSG_GRANT, 'expired');
+    const r = await refreshAccessToken(cfg, sealed.rt, fetchFn, MANAGER_SCOPE);
+    if (!r.token) return err('no_grant', MSG_GRANT, 'refresh:' + (r.reason || ''));
+    sealed = { at: r.token, rt: r.refreshToken || sealed.rt, exp: now + (r.expiresIn ? r.expiresIn * 1000 : DAY), sc: MANAGER_SCOPE };
+  }
+  const user = await fetchCurrentUser(sealed.at, fetchFn);
+  if (!user || String(user.id) !== String(g.uid)) return err('no_grant', MSG_GRANT, user ? 'user_mismatch' : 'no_user');
+  await store.purgeReportTokens(now);
+  await store.putReportGrant({ user_id: user.id, token_enc: await sealJson(cfg, sealed), token_exp_ms: sealed.exp, expires_ms: now + REPORT_GRANT_MS });
+  const token = await issueSessionToken(cfg, user, now);
+  const sess = await verifySessionToken(cfg, token, now);
+  await logLogin(store, user.id, 'reporter', now);
+  return ok({ token, user: { id: user.id, slug: user.slug, gamerTag: user.gamerTag }, exp: sess ? sess.exp : null });
+}
+
 /** 預かっている運営のトークン (切れそうなら更新して置き直す) */
 async function grantOf(cfg: Config, store: Store, fetchFn: FetchFn, uid: string, now: number): Promise<Sealed | null> {
   const g = await store.getReportGrant(uid, now);
@@ -178,9 +204,9 @@ async function grantOf(cfg: Config, store: Store, fetchFn: FetchFn, uid: string,
   if (!s || !s.at) return null;
   if (s.exp - now >= 10 * 60 * 1000) return s;
   if (!s.rt) return null;
-  const r = await refreshAccessToken(cfg, s.rt, fetchFn, REPORTER_SCOPE);
+  const r = await refreshAccessToken(cfg, s.rt, fetchFn, s.sc || REPORTER_SCOPE);
   if (!r.token) return null;
-  const next: Sealed = { at: r.token, rt: r.refreshToken || s.rt, exp: now + (r.expiresIn ? r.expiresIn * 1000 : DAY) };
+  const next: Sealed = { at: r.token, rt: r.refreshToken || s.rt, exp: now + (r.expiresIn ? r.expiresIn * 1000 : DAY), ...(s.sc ? { sc: s.sc } : {}) };
   await store.putReportGrant({ ...g, token_enc: await sealJson(cfg, next), token_exp_ms: next.exp });
   return next;
 }
@@ -301,6 +327,10 @@ export async function handleReportEnableClass(cfg: Config, store: Store, fetchFn
     const adm = await checkStartggAdmin(fetchFn, req.startgg_token, cls.parent_event_id);
     if (!adm.ok) return err('not_admin', 'この下位クラスを作った人か、本戦の大会の管理者だけが受付を始められます。', adm.note);
   }
+  // 預かるトークンは、その下位クラスを作った Challonge アプリのものでないと読み書きできない
+  const app = await tokenApp(cfg, req, req.challonge_token);
+  if (app === null) return err('bad_request', '入力の形式が不正です。', 'bad:challonge_app');
+  if (app !== (cls.challonge_app || 0)) return err('challonge_auth', MSG_WRONG_APP, 'wrong_app');
   const t = await challongeApi(fetchFn, req.challonge_token, '/tournaments/' + cls.challonge_id + '.json', null, 'GET');
   if (!t.ok) return err(t.code, t.message, 'tournament:' + t.note);
   const attrs = ((t.json.data || {}) as { attributes?: Record<string, unknown> }).attributes || {};
@@ -336,11 +366,11 @@ async function openEvent(cfg: Config, store: Store, fetchFn: FetchFn, code: unkn
   if (!s || !s.at) return { ok: false, res: err('report_closed', MSG_CLOSED, 'token_unreadable') };
   if (ev.kind === 'startgg' && s.exp - now < 10 * 60 * 1000) {
     if (!s.rt) return { ok: false, res: err('report_closed', MSG_CLOSED, 'token_expired') };
-    const r = await refreshAccessToken(cfg, s.rt, fetchFn, REPORTER_SCOPE);
+    const r = await refreshAccessToken(cfg, s.rt, fetchFn, s.sc || REPORTER_SCOPE);
     // start.gg に繋がらないだけなら受付は閉じない (報告は D1 に残し、復旧後に延長して送る。2026-11-04)
     if (!r.token && (r.reason === 'network' || r.reason === 'startgg_down')) return { ok: true, ev, token: s.at };
     if (!r.token) return { ok: false, res: err('report_closed', MSG_CLOSED, 'refresh:' + (r.reason || '')) };
-    const next: Sealed = { at: r.token, rt: r.refreshToken || s.rt, exp: now + (r.expiresIn ? r.expiresIn * 1000 : DAY) };
+    const next: Sealed = { at: r.token, rt: r.refreshToken || s.rt, exp: now + (r.expiresIn ? r.expiresIn * 1000 : DAY), ...(s.sc ? { sc: s.sc } : {}) };
     await store.updateReportEventToken(ev.code, await sealJson(cfg, next), next.exp);
     await refreshSggAdmins(store, fetchFn, ev, next.at, now, false).catch(() => null);
     return { ok: true, ev, token: next.at };
@@ -455,6 +485,41 @@ async function settle(store: Store, p: Provider, code: string, first: NSet, seen
   return { ok: false, why: 'busy', note: 'busy' };
 }
 
+/** 送信の失敗で確認待ちになった試合を確かめ直した時刻 (同じ Worker のあいだだけ。start.gg は 1 回読むごとに API を呼ぶので間を空ける) */
+const errRecheck = new Map<string, number>();
+const ERR_RECHECK_MS = 60 * 1000;
+
+/**
+ * 送信の失敗 (error:…) で確認待ちになった試合を、あとで start.gg / Challonge に報告と同じ結果が入っていたら片付ける
+ * (運営が直接入れた等。送り直しはしない。2026-11-26: Challonge に断られた試合が、結果が入ったあとも確認待ちに残っていた)。
+ * 結果が入っていない・違う結果なら確認待ちのまま。1 回に max 件まで
+ */
+async function clearSettledErrors(store: Store, p: Provider, ev: ReportEventRow, now: number, mode: ApplyMode, max = 2): Promise<number> {
+  const due = (await store.listReportSets(ev.code)).filter((r) => r.state === 'review' && r.note.startsWith('error:') && !isManualId(r.set_id)
+    && now - (errRecheck.get(ev.code + ':' + r.set_id) || 0) >= ERR_RECHECK_MS);
+  let n = 0;
+  for (const row of due.slice(0, max)) {
+    errRecheck.set(ev.code + ':' + row.set_id, now);
+    if (errRecheck.size > 500) errRecheck.clear();
+    const rs = await p.readSet(row.set_id);
+    if (!rs.ok || !rs.set.complete) continue;
+    const settled = (cur: ReportSetRow | null, latest: [Latest | null, Latest | null], set: NSet): Decision | null => {
+      if (!cur || cur.state !== 'review' || !cur.note.startsWith('error:') || !set.complete) return null;
+      const d = reconcile({ state: 'reported', applied: parseApplied(cur.applied), note: '' }, latest, set, mode, now);
+      return d.op === 'none' && (d.state === 'agreed' || d.state === 'reported') ? d : null;
+    };
+    // 片付かないときは行を書き直さない (settle は判定のたびに行を書くので、先にここで確かめる)
+    const subs = (await store.listReportSubmissions(ev.code, row.set_id)).filter((x) => (x.id || 0) > row.floor_id && x.side >= 0);
+    const now2: [Latest | null, Latest | null] = [null, null];
+    for (const x of subs) { const q = parseApplied(x.result); if (q) now2[x.side as Side] = { result: q, ts: x.ts_ms }; }
+    if (!settled(row, now2, rs.set)) continue;
+    const r = await settle(store, p, ev.code, rs.set, row.version, now, null,
+      (cur, latest, set) => settled(cur, latest, set) || { op: 'none', state: (cur ? cur.state : 'review') as ReportState, result: null, note: cur ? cur.note : '' });
+    if (r.ok && r.d.state !== 'review') n++;
+  }
+  return n;
+}
+
 const prevOf = (row: ReportSetRow | null) => (row ? { state: row.state as ReportState, applied: parseApplied(row.applied), note: row.note } : null);
 
 /**
@@ -463,6 +528,7 @@ const prevOf = (row: ReportSetRow | null) => (row ? { state: row.state as Report
  */
 export async function flushPending(store: Store, p: Provider, ev: ReportEventRow, now: number, max = 3): Promise<number> {
   const mode = parseSettings(ev.settings).apply || 'auto';
+  await clearSettledErrors(store, p, ev, now, mode).catch(() => 0);
   if (mode === 'both' || mode === 'approve') return 0;   // 待つ理由が時間ではない (報告・承認で動く)
   const due = (await store.listReportSets(ev.code)).filter((r) => r.state === 'pending'
     && (mode === 'auto' || (r.note === 'wait_delay' && now - r.updated_ms >= applyDelayMs(mode)) || r.note !== 'wait_delay'));
@@ -1215,8 +1281,9 @@ export async function handleReportAdmin(cfg: Config, store: Store, fetchFn: Fetc
 }
 
 // ── 開始時刻にブラケットを自動で開始 (2026-11-05) ───────────────────────────
-// Worker の定期実行 (毎分) から。受付の開始時刻 (settings.opens_ms) を受付を始めたより後に決めてあり、その時刻を過ぎた
-// (AUTO_START_LATE_MS まで。それより遅れたら運営が自分で始める) start.gg の受付で、最初のフェーズの未開始のブロックを
+// Worker の定期実行 (毎分) から。受付の開始時刻 (settings.opens_ms) を過ぎた start.gg の受付で、最初のフェーズの未開始のブロックを
+// 始める。開始時刻を過ぎてから受付を始めたときは、始めた時刻から数える (2026-12-06。それまでは対象外で、運営が総当たりの全試合を
+// 手で試合中にしていた)。基準の時刻から AUTO_START_LATE_MS まで (それより遅れたら運営が自分で始める)。
 // probeStartBracket と同じ手順で始める。1 回に 1 受付・AUTO_START_GROUPS ブロックまで (start.gg の呼び出し数を抑える。残りは次の回)。
 // 始まらなかった・エラーのブロックがあれば次の回にやり直し、AUTO_START_TRIES 回で諦める (運営の画面に結果を出す)。
 export const AUTO_START_LATE_MS = 30 * 60 * 1000;

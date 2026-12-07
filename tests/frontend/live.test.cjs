@@ -50,6 +50,26 @@ test('残っている人は「N 位以上」、対戦中のセットが上、い
   assert.ok(e.innerHTML.indexOf('live.playing') < e.innerHTML.indexOf('2-1'));
 });
 
+test('シードどおりの順位を満たした人には「シード達成」「シード +N 達成」をトーナメントのリンクの隣に', () => {
+  const L = load();
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 17, 25, 33, 49, 65, 97, 1537].map(L.placeTier),
+    [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 21]);
+  const one = (seed, over) => {
+    const d = doc(); Object.assign(d.entrants[1], { seed }, over || {});
+    const e = el(); L.render(e, 11, [{ summary: {}, doc: d }]);
+    return e.innerHTML;
+  };
+  assert.doesNotMatch(one(1), /live-spr/);                                            // シード 1 で 2 位以上 → まだ
+  assert.match(one(2), /<span class="live-spr">live\.seed_met\{\}<\/span><a class="live-link"/);
+  assert.match(one(4), /<span class="live-spr">live\.seed_over\{"n":2\}<\/span>/);
+  assert.match(one(3, { placement: 3, final: true, place_min: null }), /live\.seed_met/);   // 確定した順位でも
+  const noWin = doc(); noWin.entrants[1].seed = 4; noWin.sets[0].score = [0, -1];       // 勝ちが DQ だけ
+  const e2 = el(); L.render(e2, 11, [{ summary: {}, doc: noWin }]);
+  assert.doesNotMatch(e2.innerHTML, /live-spr/);
+  const e3 = el(); L.render(e3, 22, [{ summary: {}, doc: doc() }]);                     // 下位クラスには出さない
+  assert.doesNotMatch(e3.innerHTML, /live-spr/);
+});
+
 test('試合の行は最新の大会結果と同じ形 (ラウンドの位置・スコア・相手の絵文字とリンク・シード)', () => {
   const L = load();
   const e = el();
@@ -232,11 +252,104 @@ test('次の相手が未定: 枠の前の試合をさかのぼって候補をシ
   L.render(e, 11, [{ summary: {}, doc: d }]);
   const m = /<div class="live-cand">([\s\S]*?)<\/div>/.exec(e.innerHTML);
   assert.ok(m, 'candidates shown');
-  assert.match(m[1], /live\.cand\{&quot;n&quot;:3\}/);
+  assert.match(m[1], /live\.cand\{\}/);
   const order = [...m[1].matchAll(/live-cand-p">(?:[^<]*<a[^>]*>)?([A-Z])/g)].map((x) => x[1]);
   assert.deepStrictEqual(order, ['E', 'D', 'F']);   // シード 4, 9, 12
   // 相手が決まった試合には候補を出さない
   const e2 = el();
   L.render(e2, 11, [{ summary: {}, doc: doc() }]);
   assert.doesNotMatch(e2.innerHTML, /live-cand/);
+});
+
+test('プールの欄 (参加予定の大会と同じ部品) をカードを開いた中に出す。無い部門には出さない', () => {
+  const L = load();
+  const e = el();
+  const d = { ...doc(), event_id: 5 };
+  L.render(e, 11, [{ summary: {}, doc: d }], {}, null, [], (eid) => (eid === '5' ? '<div class="pe-body">POOL</div>' : ''));
+  assert.match(e.innerHTML, /<div class="live-detail pool-ev live-pool"><div class="pe-body">POOL<\/div><\/div>/);
+  const e2 = el();
+  L.render(e2, 11, [{ summary: {}, doc: { ...doc(), event_id: 6 } }], {}, null, [], (eid) => (eid === '5' ? 'x' : ''));
+  assert.doesNotMatch(e2.innerHTML, /live-pool/);
+});
+
+test('出すまでを速く: 一覧で分かったら読み込み中、選手ごとの小さいファイルで描いてから部門のファイルで予想', async () => {
+  const urls = [];
+  const events = [];
+  let releaseFull;
+  const fullGate = new Promise((r) => { releaseFull = r; });
+  const full = { ...doc(), event_id: 5, updated_at: 1800000000 };
+  const slice = { ...full, slice: [2, 1], entrants: { 1: full.entrants[1], 2: full.entrants[2], 3: full.entrants[3] } };
+  const fetch = async (url) => {
+    urls.push(url.replace('https://data.spsp.games/live/jp/', ''));
+    if (/index\.json$/.test(url)) return { ok: true, json: async () => ({ events: [{ event_id: 5, slices: 2 }], players: { 11: [5] } }) };
+    if (/slices\/5\/2-1\.json$/.test(url)) return { ok: true, json: async () => slice };
+    if (/events\/5\.json$/.test(url)) { await fullGate; return { ok: true, json: async () => full }; }
+    return { ok: false, status: 404, json: async () => null };
+  };
+  const body = { innerHTML: '', textContent: '', addEventListener() {}, querySelectorAll: () => [] };
+  Object.defineProperty(body, 'innerHTML', { set(v) { this._h = v; events.push('paint'); }, get() { return this._h || ''; } });
+  const section = { style: { display: 'none' }, querySelector: () => body, appendChild() {} };
+  const document = { visibilityState: 'hidden', addEventListener() {}, createElement: () => ({ addEventListener() {}, hidden: true, className: '' }) };
+  const L = load('', 'spsp.games', { fetch, document, clearTimeout, setTimeout, SpspLogin: { apiAvailable: () => false } });
+  const preds = [];
+  L.start(section, 11, {
+    loading: () => { events.push('loading:' + section.style.display); },
+    predict: async (d) => { preds.push(!!d.slice); return null; },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  // 部門のファイルが届く前に、小さいファイルでカードが出ている
+  assert.deepStrictEqual(urls, ['index.json', 'slices/5/2-1.json', 'events/5.json']);
+  assert.strictEqual(events[0], 'loading:');
+  assert.ok(events.includes('paint'));
+  assert.match(body.innerHTML, /live-group/);
+  assert.strictEqual(section.style.display, '');
+  assert.deepStrictEqual(preds, []);
+  releaseFull();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(preds, [false], '予想は部門のファイルで 1 回');
+});
+
+test('分けていない部門は部門のファイルをそのまま読む (小さいファイルを探さない)', async () => {
+  const urls = [];
+  const fetch = async (url) => {
+    urls.push(url.replace('https://data.spsp.games/live/jp/', ''));
+    return { ok: true, json: async () => (/index\.json$/.test(url) ? { events: [{ event_id: 5 }], players: { 11: [5] } } : { ...doc(), event_id: 5 }) };
+  };
+  const L = load('', 'spsp.games', { fetch });
+  const items = await L.load(11, true);
+  assert.strictEqual(items.length, 1);
+  assert.deepStrictEqual(urls, ['index.json', 'events/5.json']);
+});
+
+test('前に読んだものがあれば、読み直す前にまずそれで描き、届いたら差し替える (読み込み中は出さない)', async () => {
+  const store = new Map();
+  const localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k),
+    get length() { return store.size; }, key: (i) => [...store.keys()][i] ?? null };
+  const old = { ...doc(), event_id: 5, tournament_name: 'OLD', updated_at: 1800000000 };
+  store.set('spsp_live_quick_11', JSON.stringify({ at: Date.now(), items: [{ summary: { event_id: 5 }, doc: old }] }));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const fetch = async (url) => {
+    await gate;
+    return { ok: true, json: async () => (/index\.json$/.test(url) ? { events: [{ event_id: 5 }], players: { 11: [5] } } : { ...doc(), event_id: 5, tournament_name: 'NEW', updated_at: 1800000300 }) };
+  };
+  const body = { innerHTML: '', textContent: '', addEventListener() {}, querySelectorAll: () => [] };
+  const section = { style: { display: 'none' }, querySelector: () => body, appendChild() {} };
+  const document = { visibilityState: 'hidden', addEventListener() {}, createElement: () => ({ addEventListener() {}, hidden: true, className: '' }) };
+  const L = load('', 'spsp.games', { fetch, document, clearTimeout, setTimeout, localStorage, SpspLogin: { apiAvailable: () => false } });
+  let loading = 0;
+  L.start(section, 11, { loading: () => { loading++; } });
+  assert.match(body.innerHTML, /OLD/, '読む前に前の内容で描く');
+  assert.strictEqual(section.style.display, '');
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(body.innerHTML, /NEW/);
+  assert.strictEqual(loading, 0);
+  assert.match(store.get('spsp_live_quick_11'), /NEW/, '読んだものを置き直す');
+  // 古すぎるものは使わない
+  store.set('spsp_live_quick_11', JSON.stringify({ at: Date.now() - 13 * 3600 * 1000, items: [{ summary: { event_id: 5 }, doc: old }] }));
+  const body2 = { innerHTML: '', textContent: '', addEventListener() {}, querySelectorAll: () => [] };
+  const L2 = load('', 'spsp.games', { fetch: async () => new Promise(() => {}), document, clearTimeout, setTimeout, localStorage, SpspLogin: { apiAvailable: () => false } });
+  L2.start({ style: { display: 'none' }, querySelector: () => body2, appendChild() {} }, 11, {});
+  assert.strictEqual(body2.innerHTML, '');
 });

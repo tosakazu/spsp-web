@@ -20,7 +20,7 @@ declare global {
     cleanUrls?: boolean;
     /** 配信元 (canonical.origin) → start.gg OAuth アプリ。API / redirect は canonical から組む (js/post_config.js)。無い配信元は従来値 */
     auth: Record<string, { clientId: string }>;
-    features: { blog: boolean; vote: boolean; seeding: boolean; prefRanking: boolean; sim: boolean; titles?: boolean; cardBack?: boolean };
+    features: { blog: boolean; vote: boolean; seeding: boolean; prefRanking: boolean; sim: boolean; titles?: boolean; cardBack?: boolean; upcoming?: boolean };
     geo: { unitKey: string };
     calendar: { weekendRealLabel: boolean };
   }
@@ -233,6 +233,10 @@ declare global {
     poolToWave?: number[];
     letters?: string[];
     identifiers?: string[];
+    /** start.gg でウェーブの設定が途中 (一部のプールだけウェーブあり)。poolToWave は無い */
+    partial?: boolean;
+    /** partial のとき、ウェーブが付いているプールの数 */
+    assigned?: number;
     error?: string;
   }
   /** フェーズ連鎖の 1 段 (app/40_startgg.js buildPhasesConfig → bracket/ プレビューの初期構成) */

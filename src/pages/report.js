@@ -10,6 +10,7 @@ import '../../site/nav.js';
 import SpspLogin from '../../site/js/login.js';
 import SpspStartggIdentity from '../../site/js/startgg_identity.js';
 import SpspReportAuth from '../../site/js/report_auth.js';
+import SpspStartggManager from '../../site/js/startgg_manager.js';
 import SPSPCharEmoji from '../../site/js/char_emoji.js';
 import { CHAR_MERGE_CANONICAL, charName, HIDDEN_CHAR_IDS } from '../../site/js/chars.js';
 import FIGHTER_NUMBER from '../../site/js/fighter_number.js';
@@ -25,6 +26,7 @@ import SPSPLinks from '../../site/js/links.js';
 import SPSPLogo from '../../site/logo.js';
 import { showVictory, WIN_ANIMS } from './report_win.js';
 import { mountBracketView } from './report_bracket_view.js';
+import { wireGuide } from './report_guide.js';
 'use strict';
 
 const i18n = SPSPI18n.t;
@@ -37,6 +39,10 @@ const CODE = (Q.get('c') || '').toLowerCase();
 const WANT_ADMIN = Q.get('admin') === '1' || Q.get('demo') === 'admin' || Q.get('demo') === 'admin_outage';
 /** 見本の画面 (?demo=list|match|conflict|waiting|done|gate|challonge|admin|setup)。見本のデータで描くだけで、API にも start.gg にも送らない */
 const DEMO = Q.get('demo') || '';
+/** 見本の画面を簡素に (?simple=1): 上の帯は 1 行だけ。シードツールの案内などから開く見本用 */
+const DEMO_SIMPLE = Q.get('simple') === '1';
+/** 使い方ガイド (report_guide.js): 本物の画面では初めてのときだけ自動で出す。見本では ?guide=1 のときだけ出す */
+const guideFor = (/** @type {'login' | 'setup' | 'admin'} */ kind) => wireGuide(kind, Q.get('guide') === '1', !!DEMO);
 /** マッチングの演出 (?anim=… で固定。無ければ LINE_ANIMS から毎回ランダム、dark = 最初の暗い演出)。案を比べるための切り替え。
  * LINE_ANIMS = 線が先に走り (その間にカードを読む)、そのあとカードが入る案 (線の形・カードの入り方が違う) */
 const LINE_ANIMS = ['combo', 'cross', 'wipe', 'speed', 'flip', 'ring', 'bars', 'stamp', 'stripes'];
@@ -1382,6 +1388,7 @@ function settingsFormHtml(s, kind) {
   return `<div class="rp-settings">
     <label>${escapeHtml(i18n('report.set.opens'))}
       <input type="datetime-local" data-set-open value="${escapeHtml(toLocalInput(s && s.opens_ms))}"></label>
+      <span class="rp-muted" data-set-open-note hidden></span>
     <label>${escapeHtml(i18n('report.set.top_cut'))}
       <select data-set-top>${topOptions(tc, null)}</select></label>
       <span class="rp-muted rp-top-note" data-set-top-note hidden></span>
@@ -1768,10 +1775,11 @@ function autoStartText() {
   const op = ev && ev.settings ? ev.settings.opens_ms : 0;
   const au = (ev && ev.auto_start) || { ms: 0, tries: 0, note: '', eligible: false };
   if (!op || !au.eligible) return i18n('report.admin.not_started_help');
+  const from = au.from || op;   // 開始時刻を過ぎてから受付を始めたときは、始めた時刻から数える
   if (Date.now() < op) return i18n('report.admin.auto_start_wait', { t: fmtOpen(op) });
   // AUTO_START_TRIES (worker/src/api/report.ts) 回失敗して諦めた
   if (au.ms && au.tries >= 3) return i18n('report.admin.auto_start_failed', { note: au.note });
-  if (Date.now() - op > 30 * 60 * 1000 && !au.ms) return i18n('report.admin.not_started_help');
+  if (Date.now() - from > 30 * 60 * 1000 && !au.ms) return i18n('report.admin.not_started_help');
   return i18n('report.admin.auto_start_soon');
 }
 async function watchNotStarted() {
@@ -1877,6 +1885,7 @@ async function renderAdmin() {
     wireAdminShare();
     if (ev.kind === 'startgg') watchNotStarted();
     await adminSetsStart(r);
+    guideFor('admin');
     return;
   }
   root.innerHTML = `<div id="rp-adm-notstarted" hidden></div>
@@ -1966,6 +1975,7 @@ async function renderAdmin() {
     if (x && x.ok) location.reload(); else alert(errText(x));
   });
   await adminSetsStart(r);
+  guideFor('admin');
 }
 
 /** 試合の一覧を出して、定期的に読み直す (運営・報告管理者) */
@@ -2691,7 +2701,8 @@ function renderAdminSets(sets, force) {
   ADMIN_SIG = sig;
   const order = { review: 0, conflict: 1, queued: 2, pending: 3, reported: 4, reset: 5, agreed: 6, fixed: 7 };
   sets.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || b.updated_ms - a.updated_ms);
-  let h = `<h2>${escapeHtml(i18n('report.admin.sets', { n: sets.length }))}</h2>`;
+  let h = `<h2>${escapeHtml(i18n('report.admin.sets', { n: sets.length }))}${DEMO ? ` <span class="rp-tag rp-sample">${escapeHtml(i18n('report.demo.sample'))}</span>` : ''}</h2>`;
+  if (DEMO) h += `<p class="rp-muted">${escapeHtml(i18n('report.demo.sample_sets'))}</p>`;
   if (!sets.length) h += `<p class="rp-muted">${escapeHtml(i18n('report.admin.empty'))}</p>`;
   for (const s of sets) {
     const names = (s.slots || []).map((x) => (x ? x.name : '?'));
@@ -2803,10 +2814,23 @@ async function renderSetup() {
       setStatus(st, i18n('report.setup.going'), 'busy');
       if (!(await SpspReportAuth.start(location.pathname))) setStatus(st, i18n('report.err.generic'), 'err');
     });
+    guideFor('login');
   };
-  if ((!DEMO && !sess()) || DEMO === 'setup_login') { loginView(''); return; }
+  // シード作成・下位クラス作成の start.gg ログイン (js/startgg_manager.js) が残っていれば、運営のログインの代わりに使う (2026-11-17。
+  // manager_login が返した封を Worker に渡す → Worker がトークンを預かってセッションを返す)。使えなければ今までどおりログインの画面
+  const viaManager = async () => {
+    const grant = DEMO ? '' : SpspStartggManager.reportGrant();
+    if (!grant) return false;
+    const x = await api({ action: 'report_login_manager', grant });
+    if (!x || !x.ok || !x.token || !x.user) return false;
+    SpspLogin.adopt({ token: x.token, user: x.user, exp: x.exp });
+    return true;
+  };
+  if (DEMO === 'setup_login') { loginView(''); return; }
   root.innerHTML = `<section class="rp-card-sec"><p class="rp-muted">${escapeHtml(i18n('report.setup.loading'))}</p></section>`;
-  const r = await api({ action: 'report_tournaments', token: tok() });
+  if (!DEMO && !sess() && !(await viaManager())) { loginView(''); return; }
+  let r = await api({ action: 'report_tournaments', token: tok() });
+  if (r && !r.ok && r.error && (r.error.code === 'no_grant' || r.error.code === 'auth_failed') && (await viaManager())) r = await api({ action: 'report_tournaments', token: tok() });
   if (!r || !r.ok) {
     const code = r && r.error && r.error.code;
     if (code === 'no_grant' || code === 'auth_failed') { loginView(''); return; }   // まだ運営としてログインしていない・切れた
@@ -2854,7 +2878,16 @@ async function renderSetup() {
   for (const t of tours) for (const e of t.events || []) startOf.set(e.slug || String(e.id), e.startAt || t.startAt || null);
   const entrantsOf = new Map();
   for (const t of tours) for (const e of t.events || []) if (e.entrants) entrantsOf.set(e.slug || String(e.id), e.entrants);
-  const setOpen = (sec) => { const op = root.querySelector('[data-set-open]'); if (op) op.value = sec ? toLocalInput(sec * 1000) : ''; };
+  // 開始時刻を過ぎているときは、受付を始めるとすぐブラケットを開始することを先に知らせる (2026-12-06)
+  const openNote = () => {
+    const op = root.querySelector('[data-set-open]'); const nt = root.querySelector('[data-set-open-note]');
+    if (!op || !nt) return;
+    const ms = fromLocalInput(op.value);
+    nt.hidden = !(ms && ms <= Date.now());
+    nt.textContent = nt.hidden ? '' : i18n('report.set.opens_past');
+  };
+  const setOpen = (sec) => { const op = root.querySelector('[data-set-open]'); if (op) op.value = sec ? toLocalInput(sec * 1000) : ''; openNote(); };
+  { const op = root.querySelector('[data-set-open]'); if (op) { op.addEventListener('input', openNote); op.addEventListener('change', openNote); } }
   const drawFt = (ft) => {
     ftBox.innerHTML = PHASES.length ? PHASES.map((ph) => ftPhaseHtml(ph, ft && ft[ph.key])).join('') : `<p class="rp-muted">${escapeHtml(i18n('report.ft.no_phases'))}</p>`;
     wireFt(ftBox);
@@ -2914,6 +2947,7 @@ async function renderSetup() {
     try { if (chosen && !(PHASES && PHASES.length)) sessionStorage.setItem(PRESET_PENDING, JSON.stringify(chosen)); else sessionStorage.removeItem(PRESET_PENDING); } catch (e) { /* 何先は後で入れ直す */ }
     location.href = pageUrl(x.report.code, true);
   });
+  guideFor('setup');
 }
 
 // ── 見本の画面 ─────────────────────────────────────────────────────
@@ -2972,6 +3006,13 @@ function demoBanner() {
   const anims = ANIMS.map((k) => '<a href="?demo=' + (DEMO === 'newcomer' ? 'newcomer' : 'match') + (k ? '&anim=' + k : '') + '"' + (k === ANIM ? ' class="on"' : '') + '>' + escapeHtml(animLabelOf(k)) + '</a>').join('');
   const el = document.createElement('div');
   el.className = 'rp-demo';
+  if (DEMO_SIMPLE) {   // 簡素な見本: 1 行だけ (場面の切り替えなどは出さない)
+    const other = DEMO === 'admin' ? 'match' : 'admin';
+    el.innerHTML = '<b>' + escapeHtml(i18n('report.demo.banner_simple')) + '</b> <a class="rp-demo-other" href="?demo=' + other + '&simple=1">' + escapeHtml(i18n('report.demo.simple_' + other)) + '</a>';
+    const m = document.querySelector('.rp-main');
+    if (m) m.insertBefore(el, m.firstChild);
+    return;
+  }
   // 選手を選んで試す (カードの読み込みの確かめ用。random は毎回ちがう 2 人 = たいていキャッシュに無い)
   const pq = (a, b) => '?demo=match' + an + '&p1=' + encodeURIComponent(a) + '&p2=' + encodeURIComponent(b);
   const pairs = [['r1', 'r2', 'report.demo.pick_top'], ['r300', 'r900', 'report.demo.pick_mid'], ['r6000', 'r15000', 'report.demo.pick_low'],
@@ -3162,7 +3203,8 @@ async function demoApi(body) {
         role: 'admin', managers: DEMO_MGRS, outage: { since_ms: Date.now() - 25 * 60000, last_ok_ms: Date.now() - 26 * 60000, note: 'timeout' },
         manual: DEMO_MANUAL, snapshot: { synced_ms: Date.now() - 26 * 60000, sets: 31, full: true }, ...demoOps(P), unsynced: demoUnsynced(P) };
     }
-    return { ok: true, report: { code: 'demo', kind: 'startgg', expires_ms: Date.now() + 86400e3, settings: { top_cut: null, classes_only: false, ft: DEMO_FT, apply: 'delay', notify: 'action' } },
+    // 簡素な見本 (ガイドから開く) は設定を既定のまま見せる
+    return { ok: true, report: { code: 'demo', kind: 'startgg', expires_ms: Date.now() + 86400e3, settings: DEMO_SIMPLE ? { top_cut: null, classes_only: false } : { top_cut: null, classes_only: false, ft: DEMO_FT, apply: 'delay', notify: 'action' } },
       sets: [row('101', 'review', R20, L12, 0), row('102', 'conflict', R21, L12, 2), Object.assign(row('106', 'pending', R21, null, 6), { note: 'wait_delay' }), row('103', 'reported', R21, null, 4), row('104', 'agreed', R20, R20, 6), row('105', 'fixed', R21, null, 8)],
       role: Q.get('role') === 'manager' ? 'manager' : 'admin', managers: DEMO_MGRS, ...demoOps(P), unsynced: [] };
   }

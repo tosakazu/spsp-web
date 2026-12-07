@@ -191,6 +191,16 @@ test('Challonge の試合: 両方の形 (player1_id / relationships) を読み�
   assert.strictEqual(cSetOf(d, ms[1]).slots[0].id, '2');
   assert.strictEqual(cLPlacement(d, ms[0], false), 3);   // 4 人のシングル: 1 回戦の負け = 3 位
   assert.strictEqual(cLPlacement(d, ms[2], false), 2);   // 決勝
+  // まだ決まっていない側: ID が無い・文字列の 'null'・参加者に居ない ID は空き (相手が決まるまで報告できない)
+  for (const m of [
+    { id: '60', attributes: { state: 'pending', round: 2, player1_id: 1, player2_id: 'null' } },
+    { id: '61', attributes: { state: 'pending', round: 2, player1_id: 1 }, relationships: { player2: { data: { id: 'null' } } } },
+    { id: '62', attributes: { state: 'pending', round: 2, player1_id: 1, player2_id: 999 } },
+    { id: '63', attributes: { state: 'pending', round: 2, player1_id: 1, player2_id: null, points_by_participant: [{ participant_id: 1, scores: [] }, { participant_id: null, scores: [] }] } },
+  ]) {
+    const q = cSetOf(d, parseMatch(m));
+    assert.deepStrictEqual([q.slots[0] && q.slots[0].id, q.slots[1]], ['1', null], m.id);
+  }
 });
 
 test('Challonge の負けた人の順位: シングル・ダブル (8 人) は start.gg と同じ 1,2,3,4,5,5,7,7', () => {
@@ -536,6 +546,28 @@ test('start.gg への送信に失敗したら review にして理由を残す', 
   assert.match(row.note, /^error:gql:Not authorized/);
 });
 
+test('送信の失敗で確認待ちになった試合: あとで start.gg に報告と同じ結果が入っていれば片付ける。違う結果・結果なしなら確認待ちのまま', async () => {
+  for (const [winner, want] of [[1, 'agreed'], [2, 'review'], [null, 'review']]) {
+    const fake = fakeStartgg();
+    const e = await enabled(fake);
+    const orig = fake.fetch;
+    e.ctx.fetch = async (url, init) => (init && init.body && init.body.includes('reportBracketSet')
+      ? new Response(JSON.stringify({ errors: [{ message: 'Not authorized' }] }), { status: 200 }) : orig(url, init));
+    await e.call({ action: 'report_submit', token: await e.tok(11), code: e.code, set_id: '100', result: { w: 0, g: [{ w: 0 }, { w: 0 }] } });
+    assert.strictEqual((await e.store.getReportSet(e.code, '100')).state, 'review');
+    // 運営が start.gg で直接入れた
+    if (winner) { fake.set.state = 3; fake.set.winnerId = winner; fake.set.games = [{ orderNum: 1, winnerId: winner }, { orderNum: 2, winnerId: winner }]; }
+    const before = fake.calls.filter((c) => /BracketSet|UpdateSet|ResetSet/.test(c)).length;
+    e.tick(2 * 60 * 1000);
+    assert.strictEqual((await e.call({ action: 'report_view', token: await e.tok(11), code: e.code })).ok, true);
+    const row = await e.store.getReportSet(e.code, '100');
+    assert.strictEqual(row.state, want, 'winner=' + winner);
+    if (want === 'review') assert.match(row.note, /^error:/);
+    else assert.strictEqual(row.note, '');
+    assert.strictEqual(fake.calls.filter((c) => /BracketSet|UpdateSet|ResetSet/.test(c)).length, before, '送り直さない');
+  }
+});
+
 // ── Challonge ──
 function fakeChallonge() {
   const st = { matches: { 50: { state: 'open', round: 1, player1_id: 1, player2_id: 2, winner_id: null, points_by_participant: [] } }, calls: [] };
@@ -566,6 +598,20 @@ function fakeChallonge() {
   };
   return st;
 }
+
+test('Challonge の下位クラスの受付: 作ったのと別の Challonge アプリのトークンは預からない (challonge_auth)', async () => {
+  const { challongeAppTag } = await import('../src/api/challonge.ts');
+  const fake = fakeChallonge();
+  const e = await envWith(fake);
+  e.store.classes.push({ id: 3, parent_event_id: 9, challonge_id: 77, registered_by: '4242', status: 'waiting', challonge_app: 1 });
+  e.store.getClassBracket = async (id) => e.store.classes.find((c) => c.id === id) || null;
+  const req = { action: 'report_enable_class', startgg_token: 'K', challonge_token: 'CT', challonge_exp: Date.now() + 86400e3, class_id: 3 };
+  const wrong = await e.call(req);                                   // 印なし = 0 番のトークン
+  assert.strictEqual(wrong.error.code, 'challonge_auth');
+  assert.strictEqual(await e.store.getReportEventByTarget('challonge', '77'), null, '受付は作らない');
+  const ok = await e.call({ ...req, challonge_app: 1, challonge_app_tag: await challongeAppTag(e.cfg, 1, 'CT') });
+  assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+});
 
 test('Challonge の下位クラス: 作った本人が受付 → 選手の報告を Challonge に送り、食い違えば reopen', async () => {
   const fake = fakeChallonge();
@@ -1400,11 +1446,23 @@ test('開始時刻にブラケットを自動で開始: 時刻の前は何もし
   // 遅れすぎ (開始時刻から AUTO_START_LATE_MS 超え) は対象外
   await e.store.setReportAutoStart(e.code, { ms: 0, tries: 0, note: '' });
   assert.strictEqual(await run(opens + AUTO_START_LATE_MS + 1), null);
-  // 開始時刻が受付を始めたより前 (= 時刻を決めていない・過去の時刻) は対象外
-  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false, opens_ms: t0 - 60e3 } })).ok);
-  assert.strictEqual(await run(t0), null);
+  // 開始時刻を過ぎてから受付を始めた: 始めた時刻から数えて、すぐ開始する (2026-12-06)。始めてから AUTO_START_LATE_MS を超えたら対象外
+  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false, opens_ms: t0 - 2 * 3600e3 } })).ok);
+  const created = (await e.store.getReportEvent(e.code)).created_ms;
   const adm2 = await e.call({ action: 'report_admin', token: TO, code: e.code });
-  assert.strictEqual(adm2.report.auto_start.eligible, false);
+  assert.deepStrictEqual([adm2.report.auto_start.eligible, adm2.report.auto_start.from], [true, created]);
+  assert.strictEqual(await run(created + AUTO_START_LATE_MS + 1), null);
+  groupState = 1; mode = 'ok';
+  const n1 = probes.filter((x) => x === 'start').length;
+  const late = await run(created + 60e3);
+  assert.match(late.note, /A1:started/);
+  assert.strictEqual(probes.filter((x) => x === 'start').length, n1 + 1);
+  // 開始時刻を決めていない受付は対象外
+  await e.store.setReportAutoStart(e.code, { ms: 0, tries: 0, note: '' });
+  groupState = 1;
+  assert.ok((await e.call({ action: 'report_settings', token: TO, code: e.code, settings: { top_cut: null, classes_only: false } })).ok);
+  assert.strictEqual(await run(created + 2 * 60e3), null);
+  assert.strictEqual((await e.call({ action: 'report_admin', token: TO, code: e.code })).report.auto_start.eligible, false);
 });
 
 test('運営の大会一覧: 新しい順に読み、開始が 4 日より前の大会が出たページで止める (全件は読まない、2026-11-06)', async () => {
@@ -1474,4 +1532,26 @@ test('お知らせ: 参加者 (report_entrants) で本人の受付を開始時�
   await e.store.stopReportEvent(e.code);
   await e.store.purgeReportEntrants(now);
   assert.strictEqual(e.store.reportEntrants.length, 0);
+});
+
+test('大会運営用のログイン (シード作成) を運営のログインとして使う: manager_login の封 → report_login_manager', async () => {
+  const fake = fakeStartgg();
+  const e = await envWith(fake);
+  const b = await e.call({ action: 'manager_begin', nonce: 'N', returnPath: '/jp/seed/' });
+  const m = await e.call({ action: 'manager_login', code: 'C', state: new URL(b.url).searchParams.get('state') });
+  assert.strictEqual(m.ok, true, JSON.stringify(m));
+  assert.ok(m.grant && !m.grant.includes(m.access_token));
+  assert.strictEqual((e.store.reportGrants || []).length, 0, 'シードのログインだけでは Worker に預けない');
+  // 封が無い・壊れている・ブラウザが作ったものは使えない
+  assert.strictEqual((await e.call({ action: 'report_login_manager' })).error.code, 'bad_request');
+  assert.strictEqual((await e.call({ action: 'report_login_manager', grant: m.access_token })).error.code, 'no_grant');
+  assert.strictEqual((await e.call({ action: 'report_login_manager', grant: m.grant.slice(0, -4) + 'AAAA' })).error.code, 'no_grant');
+  const l = await e.call({ action: 'report_login_manager', grant: m.grant });
+  assert.strictEqual(l.ok, true, JSON.stringify(l));
+  assert.strictEqual(l.user.id, '4242');
+  assert.ok(!JSON.stringify(l).includes(m.access_token), 'トークンは返さない');
+  const g = e.store.reportGrants[0];
+  assert.ok(g && g.user_id === '4242' && !g.token_enc.includes(m.access_token));
+  const r = await e.call({ action: 'report_tournaments', token: l.token });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
 });

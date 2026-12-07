@@ -280,7 +280,7 @@ export function buildCardModel(data, settings, titleText) {
   const title = st.title ? { pre: textOf(st.title.pre, 'pre'), post: textOf(st.title.post, 'post') } : null;
   return {
     // 名前はチームタグ・「/name」無し (ランキング一覧・直対と同じ js/format.js shortName)
-    name: SPSPFormat.shortName(rec.display), nameLatin: cardLatinName(SPSPFormat.shortName(rec.display), st.latin, data.readings), title, loc, evalDate: meta.eval_date, chars, rank: rec.ranks.ensemble ?? null, pills,
+    name: SPSPFormat.shortName(rec.display), nameLatin: cardLatinName(SPSPFormat.headName(rec.display), st.latin, data.readings), title, loc, evalDate: meta.eval_date, chars, rank: rec.ranks.ensemble ?? null, pills,
     color: st.color, achMode: manual ? 'manual' : 'auto',
     achievements: (manual ? picked : all.slice(0, 12)).map(a => ({ label: /** @type {{ label: string }} */ (a).label, hidden: /** @type {any} */ (a).hidden })),
     latest,
@@ -356,7 +356,7 @@ export async function loadCardData(uid, opts = {}) {
   const { meta, overseas, charIdx, charEmoji, prefs, subranks } = shared;
   const p = /** @type {any} */ (player);
   // 漢字の名前だけ、裏面の英字名に使う読みの表を読む (js/latin_name.js)
-  const readings = opts.readings !== false && hasKanji(SPSPFormat.shortName(p.display || '')) ? await loadReadings() : null;
+  const readings = opts.readings !== false && hasKanji(SPSPFormat.headName(p.display || '')) ? await loadReadings() : null;
   return { uid, player: p, rec: p, meta, subranks, prefs, overseas: overseas ? new Set(overseas.uids || []) : null, charIdx, charEmoji, readings };
 }
 
@@ -364,7 +364,7 @@ export async function loadCardData(uid, opts = {}) {
  * @param {CardData} data @returns {Promise<boolean>} */
 export async function loadCardReadings(data) {
   const d = /** @type {any} */ (data);
-  if (d.readings || !hasKanji(SPSPFormat.shortName((d.rec && d.rec.display) || (d.player && d.player.display) || ''))) return true;
+  if (d.readings || !hasKanji(SPSPFormat.headName((d.rec && d.rec.display) || (d.player && d.player.display) || ''))) return true;
   const r = await loadReadings().catch(() => null);
   if (r) d.readings = r;
   return !!r;
@@ -425,20 +425,31 @@ export async function fetchApplied(uid) {
 }
 /** 適用済みの設定と、付けている二つ名の文字 (card_get の title_text。API の無い所では null = 二つ名は出さない)
  * failed = 読めなかった (設定が無いのとは別。裏面の初期配置は、設定が無いと分かったときだけ出す)
- * @param {number} uid @returns {Promise<{ settings: CardSettings | null, titleText: { pre: string, post: string } | null, failed?: boolean }>} */
+ * smatch = スマッチのレート (連携していて、本人が出さない設定にしていなければ。worker/src/api/smatch.ts の SmatchView。js/smatch_view.js が描く)
+ * @param {number} uid @returns {Promise<{ settings: CardSettings | null, titleText: { pre: string, post: string } | null, smatch?: any, failed?: boolean }>} */
 export async function fetchAppliedCard(uid) {
   if (!SpspLogin.apiAvailable()) return { settings: loadLocalApplied(uid), titleText: null };
   try {
     // 本人が見るときはブラウザのキャッシュ (60 秒) を使わない: 編集ページで適用した直後に古い設定が出ないように
     // (preview は誰でも誰の分でも編集できるので、常に使わない)
     const self = SpspLogin.isSelf(uid) || SpspLogin.openEdit();
-    const r = await fetch(SPSP_POST_CONFIG.GAS_ENDPOINT + '/card?uid=' + encodeURIComponent(String(uid)) + (self ? '&t=' + Date.now() : ''),
-                          self ? { cache: 'no-store' } : undefined);
-    const j = r.ok ? await r.json() : null;
+    // 読めなかったら (通信の失敗・5xx) 少し待って 2 回までやり直す: 1 回の失敗で、裏面のシールも色も無いカードになっていた (2026-11-16)
+    /** @type {any} */
+    let j = null;
+    for (let i = 0; i < 3 && !j; i++) {
+      if (i) await new Promise(res => setTimeout(res, i === 1 ? 500 : 1500));
+      try {
+        const r = await fetch(SPSP_POST_CONFIG.GAS_ENDPOINT + '/card?uid=' + encodeURIComponent(String(uid)) + (self ? '&t=' + Date.now() : ''),
+                              self ? { cache: 'no-store' } : undefined);
+        if (r.ok) j = await r.json();
+        else if (r.status < 500) break;   // 4xx はやり直しても同じ
+      } catch (e) { /* やり直す */ }
+    }
     if (!j || !j.ok) return { settings: null, titleText: null, failed: true };
     const tt = j.title_text;
     return { settings: normalize(j.settings),
-             titleText: tt && typeof tt === 'object' ? { pre: String(tt.pre || ''), post: String(tt.post || '') } : null };
+             titleText: tt && typeof tt === 'object' ? { pre: String(tt.pre || ''), post: String(tt.post || '') } : null,
+             smatch: j.smatch && typeof j.smatch === 'object' ? j.smatch : null };
   } catch (e) { return { settings: null, titleText: null, failed: true }; }
 }
 /** 適用 (本人のログインが要る)。settings が null なら既定に戻す。{ ok, code? }

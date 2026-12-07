@@ -6,7 +6,7 @@
  * 書き込まれた行数で通ったかを判定する。
  */
 import type { LoginRow, ReportDqRow, ReportNoshowRow, ReportStartRow, ReportEventPublic, ReportEventRow, ReportGrantRow, ReportHealthRow, ReportManualRow, ReportSnapshotRow, ReportPresetRow, ReportPushSubRow, ReportSetRow, ReportSubmissionRow,
-  CardRow, CspRow, TitleOwnedRow, TitleOwnedWrite, ClassBracketRow, ClassInsertResult, ClassMineItem, ClassRecord, ClassWaitItem, ErrorRow, PostRow, RateGuard, RecentActivity, Store, ToolLogRow, VoteRow,
+  CardRow, CspRow, PartnerSyncRow, TitleOwnedRow, TitleOwnedWrite, ClassBracketRow, ClassInsertResult, ClassMineItem, ClassRecord, ClassWaitItem, ErrorRow, PostRow, RateGuard, RecentActivity, Store, ToolLogRow, VoteRow,
 } from './store.ts';
 
 const VOTE_COLS = 'ts, ts_ms, user_id, user_slug, gamer_tag, char_id, char_name, status';
@@ -124,6 +124,74 @@ export class D1Store implements Store {
     return (ins.meta?.changes ?? 0) > 0;
   }
 
+  async getPartnerSync(name: string): Promise<PartnerSyncRow | null> {
+    const r = await this.db.prepare('SELECT ok_ms, try_ms, fails, n, error, meta FROM partner_sync WHERE name = ?').bind(name).first<PartnerSyncRow>();
+    return r ? { ok_ms: Number(r.ok_ms), try_ms: Number(r.try_ms), fails: Number(r.fails), n: Number(r.n), error: String(r.error), meta: String(r.meta) } : null;
+  }
+
+  async putPartnerSync(name: string, patch: Partial<PartnerSyncRow>): Promise<void> {
+    const cols = (['ok_ms', 'try_ms', 'fails', 'n', 'error', 'meta'] as const).filter((k) => patch[k] !== undefined);
+    if (!cols.length) return;
+    const vals = cols.map((k) => patch[k] as string | number);
+    await this.db.prepare(
+      `INSERT INTO partner_sync (name, ${cols.join(', ')}) VALUES (?1, ${cols.map((_, i) => '?' + (i + 2)).join(', ')})
+       ON CONFLICT (name) DO UPDATE SET ${cols.map((k) => `${k} = excluded.${k}`).join(', ')}`)
+      .bind(name, ...vals).run();
+  }
+
+  async listSmatchPlayers(): Promise<{ discriminator: string; uid: number | null; linked: number; data: string }[]> {
+    const r = await this.db.prepare('SELECT discriminator, uid, linked, data FROM smatch_players').all<{ discriminator: string; uid: number | null; linked: number; data: string }>();
+    return (r.results || []).map((x) => ({ discriminator: String(x.discriminator), uid: x.uid === null ? null : Number(x.uid), linked: Number(x.linked), data: String(x.data) }));
+  }
+
+  async applySmatchImport(upserts: { discriminator: string; uid: number | null; smatch_id: number; data: string }[], unlink: string[], ts: string): Promise<void> {
+    const stmts = upserts.map((u) => this.db.prepare(
+      `INSERT INTO smatch_players (discriminator, uid, smatch_id, linked, data, first_seen, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5)
+       ON CONFLICT (discriminator) DO UPDATE SET uid = excluded.uid, smatch_id = excluded.smatch_id, linked = 1, data = excluded.data, updated_at = excluded.updated_at`)
+      .bind(u.discriminator, u.uid, u.smatch_id, u.data, ts));
+    for (const d of unlink) stmts.push(this.db.prepare('UPDATE smatch_players SET linked = 0, updated_at = ?2 WHERE discriminator = ?1').bind(d, ts));
+    for (let i = 0; i < stmts.length; i += 50) await this.db.batch(stmts.slice(i, i + 50));
+  }
+
+  async countSmatchSeason(seasonId: string): Promise<number> {
+    const r = await this.db.prepare('SELECT COUNT(*) AS n FROM smatch_season_stats WHERE season_id = ?1').bind(seasonId).first<{ n: number }>();
+    return Number((r && r.n) || 0);
+  }
+
+  async putSmatchSeason(season: { id: string; name: string }, rows: { discriminator: string; uid: number | null; data: string }[], ts: string): Promise<void> {
+    const stmts = [this.db.prepare(
+      `INSERT INTO smatch_seasons (season_id, name, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)
+       ON CONFLICT (season_id) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen`).bind(season.id, season.name, ts)];
+    for (const r of rows) stmts.push(this.db.prepare(
+      `INSERT INTO smatch_season_stats (season_id, discriminator, uid, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (season_id, discriminator) DO UPDATE SET uid = excluded.uid, data = excluded.data, updated_at = excluded.updated_at`)
+      .bind(season.id, r.discriminator, r.uid, r.data, ts));
+    for (let i = 0; i < stmts.length; i += 50) await this.db.batch(stmts.slice(i, i + 50));
+  }
+
+  async getSmatchForUid(uid: string): Promise<{ data: string; meta: string; ok_ms: number; profile: string | null } | null> {
+    const r = await this.db.prepare(
+      `SELECT p.data AS data,
+              (SELECT meta FROM partner_sync WHERE name = 'smatch_import') AS meta,
+              (SELECT ok_ms FROM partner_sync WHERE name = 'smatch_import') AS ok_ms,
+              (SELECT settings FROM profile_settings WHERE uid = ?1) AS profile
+       FROM smatch_players p WHERE p.uid = ?1 AND p.linked = 1 ORDER BY p.updated_at DESC LIMIT 1`)
+      .bind(Number(uid)).first<{ data: string; meta: string | null; ok_ms: number | null; profile: string | null }>();
+    return r ? { data: String(r.data), meta: String(r.meta || ''), ok_ms: Number(r.ok_ms || 0), profile: r.profile === null ? null : String(r.profile) } : null;
+  }
+
+  async getProfileSettings(uid: string): Promise<string | null> {
+    const r = await this.db.prepare('SELECT settings FROM profile_settings WHERE uid = ?').bind(Number(uid)).first<{ settings: string }>();
+    return r ? String(r.settings) : null;
+  }
+
+  async putProfileSettings(uid: string, settings: string, updatedAt: string): Promise<void> {
+    await this.db.prepare(
+      `INSERT INTO profile_settings (uid, settings, updated_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT (uid) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
+      .bind(Number(uid), settings, updatedAt).run();
+  }
+
   async getCardSettings(uid: string): Promise<CardRow | null> {
     const r = await this.db.prepare('SELECT settings, updated_at FROM card_settings WHERE uid = ?')
       .bind(Number(uid)).first<CardRow>();
@@ -173,14 +241,15 @@ export class D1Store implements Store {
     try {
       res = await this.db.prepare(
         `INSERT INTO class_brackets (created_at, ts_ms, day, parent_event_id, parent_tournament_id, class_letter, name,
-           challonge_id, challonge_url, format, counted, place_min, place_max, seeding, entrant_count, registered_by)
-         SELECT ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+           challonge_id, challonge_url, format, counted, place_min, place_max, seeding, entrant_count, registered_by,
+           challonge_app)
+         SELECT ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22
          WHERE NOT EXISTS (SELECT 1 FROM class_brackets WHERE registered_by = ?1 AND ts_ms > ?2 - ?3)
            AND (SELECT COUNT(*) FROM class_brackets WHERE registered_by = ?1 AND day = ?4) < ?5`)
         .bind(g.userId, g.nowMs, g.minIntervalMs, g.dayKey, g.maxPerDay,
           row.created_at, row.ts_ms, row.day, row.parent_event_id, row.parent_tournament_id, row.class_letter, row.name,
           row.challonge_id, row.challonge_url, row.format, row.counted, row.place_min, row.place_max, row.seeding,
-          row.entrant_count, row.registered_by)
+          row.entrant_count, row.registered_by, row.challonge_app || 0)
         .run();
     } catch (ex) {
       if (/UNIQUE/i.test(ex instanceof Error ? ex.message : String(ex))) return { status: 'duplicate' };
@@ -192,10 +261,25 @@ export class D1Store implements Store {
 
   async listClassWaitlist(): Promise<ClassWaitItem[]> {
     const r = await this.db.prepare(
-      `SELECT id, parent_event_id, parent_tournament_id, class_letter, name, challonge_id, challonge_url, created_at
+      `SELECT id, parent_event_id, parent_tournament_id, class_letter, name, challonge_id, challonge_url, created_at, challonge_app
        FROM class_brackets WHERE counted = 1 AND status = 'waiting' ORDER BY id ASC`).all<ClassWaitItem>();
     return (r.results || []).map((x) => ({ ...x, id: Number(x.id), parent_event_id: Number(x.parent_event_id),
-      parent_tournament_id: Number(x.parent_tournament_id), challonge_id: Number(x.challonge_id) }));
+      parent_tournament_id: Number(x.parent_tournament_id), challonge_id: Number(x.challonge_id),
+      challonge_app: Number(x.challonge_app) || 0 }));
+  }
+
+  async classAppOfTournament(tournamentId: number): Promise<number | null> {
+    const r = await this.db.prepare(
+      "SELECT challonge_app FROM class_brackets WHERE parent_tournament_id = ? AND status <> 'deleted' ORDER BY id DESC LIMIT 1")
+      .bind(tournamentId).first<{ challonge_app: number }>();
+    return r ? Number(r.challonge_app) || 0 : null;
+  }
+
+  async classAppLoads(sinceMs: number): Promise<{ app: number; load: number }[]> {
+    const r = await this.db.prepare(
+      `SELECT challonge_app AS app, SUM(entrant_count) AS load FROM class_brackets
+       WHERE ts_ms >= ? AND status <> 'deleted' GROUP BY challonge_app`).bind(sinceMs).all<{ app: number; load: number }>();
+    return (r.results || []).map((x) => ({ app: Number(x.app) || 0, load: Number(x.load) || 0 }));
   }
 
   async markClassDone(id: number): Promise<'done' | 'deleted' | 'missing'> {
@@ -208,22 +292,22 @@ export class D1Store implements Store {
 
   async getClassBracket(id: number): Promise<ClassRecord | null> {
     const r = await this.db.prepare(
-      'SELECT id, parent_event_id, challonge_id, registered_by, status FROM class_brackets WHERE id = ?').bind(id).first<ClassRecord>();
+      'SELECT id, parent_event_id, challonge_id, registered_by, status, challonge_app FROM class_brackets WHERE id = ?').bind(id).first<ClassRecord>();
     return r ? { id: Number(r.id), parent_event_id: Number(r.parent_event_id), challonge_id: Number(r.challonge_id),
-      registered_by: String(r.registered_by), status: String(r.status) } : null;
+      registered_by: String(r.registered_by), status: String(r.status), challonge_app: Number(r.challonge_app) || 0 } : null;
   }
 
   async listClassMine(userId: string, sinceMs: number): Promise<ClassMineItem[]> {
     const r = await this.db.prepare(
       `SELECT id, parent_event_id, parent_tournament_id, class_letter, name, challonge_id, challonge_url, counted, status,
-              created_at, entrant_count
+              created_at, entrant_count, challonge_app
        FROM class_brackets WHERE registered_by = ? AND ts_ms >= ? AND status <> 'deleted' ORDER BY id DESC`)
       .bind(userId, sinceMs).all<Record<string, unknown>>();
     return (r.results || []).map((x) => ({
       id: Number(x.id), parent_event_id: Number(x.parent_event_id), parent_tournament_id: Number(x.parent_tournament_id),
       class_letter: String(x.class_letter), name: String(x.name), challonge_id: Number(x.challonge_id),
       challonge_url: String(x.challonge_url), counted: Number(x.counted) === 1, status: String(x.status),
-      created_at: String(x.created_at), entrant_count: Number(x.entrant_count),
+      created_at: String(x.created_at), entrant_count: Number(x.entrant_count), challonge_app: Number(x.challonge_app) || 0,
     }));
   }
 
@@ -334,10 +418,11 @@ export class D1Store implements Store {
     await this.db.prepare('UPDATE report_events SET managers = ? WHERE code = ?').bind(managers, code).run();
   }
 
+  // 基準 = 開始時刻と受付を始めた時刻の遅いほう (開始時刻を過ぎてから受付を始めたら、始めた時刻から数える。2026-12-06)
   async listReportAutoStartDue(nowMs: number, sinceMs: number): Promise<string[]> {
     const r = await this.db.prepare(
       "SELECT code, CAST(json_extract(settings, '$.opens_ms') AS INTEGER) AS op, created_ms FROM report_events " +
-      "WHERE status = 'active' AND kind = 'startgg' AND ended_ms = 0 AND auto_start_ms = 0 AND expires_ms >= ? AND op > created_ms AND op <= ? AND op >= ? ORDER BY op LIMIT 5")
+      "WHERE status = 'active' AND kind = 'startgg' AND ended_ms = 0 AND auto_start_ms = 0 AND expires_ms >= ? AND op > 0 AND op <= ? AND MAX(op, created_ms) >= ? ORDER BY op LIMIT 5")
       .bind(nowMs, nowMs, sinceMs).all<{ code: string }>();
     return (r.results || []).map((x) => x.code);
   }

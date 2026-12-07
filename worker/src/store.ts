@@ -53,6 +53,9 @@ export interface RateGuard {
   maxPerDay: number;
 }
 
+/** partner_sync の 1 行 (ok_ms = 最後に成功した時刻、try_ms = 最後に試した時刻、fails = 続けて失敗した回数、n = 件数) */
+export interface PartnerSyncRow { ok_ms: number; try_ms: number; fails: number; n: number; error: string; meta: string }
+
 /** card_settings の 1 行。settings は検証済みの JSON 文字列。 */
 export interface CardRow {
   settings: string;
@@ -77,6 +80,8 @@ export interface ClassBracketRow {
   seeding: string;
   entrant_count: number;
   registered_by: string;
+  /** 作った Challonge アプリの番号 (0 = 最初からあるもの。0032) */
+  challonge_app: number;
 }
 
 /** 取得待ちの一覧 (class_waitlist) に出す欄。公開してよいものだけ。 */
@@ -89,6 +94,8 @@ export interface ClassWaitItem {
   challonge_id: number;
   challonge_url: string;
   created_at: string;
+  /** 作った Challonge アプリの番号。取得側はこのアプリの client credentials で読む */
+  challonge_app: number;
 }
 
 /** class_mine に返す欄 (自分が作ったもの)。 */
@@ -104,6 +111,8 @@ export interface ClassMineItem {
   status: string;
   created_at: string;
   entrant_count: number;
+  /** 作った Challonge アプリの番号。削除・結果報告の受付には、このアプリでログインしたトークンが要る */
+  challonge_app: number;
 }
 
 /** class_delete が見る欄。 */
@@ -113,6 +122,7 @@ export interface ClassRecord {
   challonge_id: number;
   registered_by: string;
   status: string;
+  challonge_app: number;
 }
 
 export type ClassInsertResult = { status: 'ok'; id: number } | { status: 'duplicate' } | { status: 'rate_limited' };
@@ -220,6 +230,24 @@ export interface Store {
   listCsp(): Promise<CspRow[]>;
   /** プレイヤーカードの設定。無ければ null。 */
   getCardSettings(uid: string): Promise<CardRow | null>;
+  // ── スマッチとの連携 (api/smatch.ts) ──
+  /** 受け渡しの状態。無ければ null */
+  getPartnerSync(name: string): Promise<PartnerSyncRow | null>;
+  /** 受け渡しの状態を書く (渡した欄だけ。行が無ければ作る) */
+  putPartnerSync(name: string, patch: Partial<PartnerSyncRow>): Promise<void>;
+  /** 取り込み済みの全員 (前回との差を取る) */
+  listSmatchPlayers(): Promise<{ discriminator: string; uid: number | null; linked: number; data: string }[]>;
+  /** 取り込み: upserts を入れ (linked = 1)、unlink の人を linked = 0 にする (行は消さない) */
+  applySmatchImport(upserts: { discriminator: string; uid: number | null; smatch_id: number; data: string }[], unlink: string[], ts: string): Promise<void>;
+  /** そのシーズンの行数 (0 = まだ何も入れていない → 全員分を入れる) */
+  countSmatchSeason(seasonId: string): Promise<number>;
+  /** シーズンごとの控え: シーズンの行 (名前・最後に見た時刻) と、渡した人の行を入れる (同じ人は上書き。ほかの行・ほかのシーズンは触らない) */
+  putSmatchSeason(season: { id: string; name: string }, rows: { discriminator: string; uid: number | null; data: string }[], ts: string): Promise<void>;
+  /** その選手のスマッチの行 (連携中だけ) と、取り込みの状態・本人のプロフィールの設定。連携していなければ null */
+  getSmatchForUid(uid: string): Promise<{ data: string; meta: string; ok_ms: number; profile: string | null } | null>;
+  /** プロフィールの設定 (JSON)。無ければ null */
+  getProfileSettings(uid: string): Promise<string | null>;
+  putProfileSettings(uid: string, settings: string, updatedAt: string): Promise<void>;
   /**
    * 連投条件 (card_writes で判定) を満たすときだけ、書き込みを記録して設定を置き換える
    * (settings が null なら行を消す)。書いたら true、連投で弾いたら false。
@@ -231,6 +259,10 @@ export interface Store {
   classRateOk(guard: RateGuard): Promise<boolean>;
   /** 連投条件 (registered_by ごと) を満たし、challonge_id が未登録なら 1 行追加する。 */
   insertClassBracket(row: ClassBracketRow, guard: RateGuard): Promise<ClassInsertResult>;
+  /** その大会 (parent_tournament_id) でいちばん新しい、削除していない下位クラスの Challonge アプリの番号 (無ければ null)。 */
+  classAppOfTournament(tournamentId: number): Promise<number | null>;
+  /** ts_ms >= sinceMs に作った (削除していない) 下位クラスの人数の合計を、Challonge アプリの番号ごとに。 */
+  classAppLoads(sinceMs: number): Promise<{ app: number; load: number }[]>;
   /** counted = 1 かつ status = 'waiting' の行 (id 順)。 */
   listClassWaitlist(): Promise<ClassWaitItem[]>;
   /** status を done にする。行が無ければ 'missing'、削除済みなら 'deleted' (変えない)、それ以外は 'done'。 */
