@@ -5,7 +5,12 @@
  *   取り消し: PUT /tournaments/{id}/matches/{mid}/change_state.json  { data: { type: 'MatchState', attributes: { state: 'reopen' } } }
  * 選手は participant の misc (startgg:<ユーザー ID>[:nocount]、class_bracket.ts) で見分ける。
  * Challonge にはキャラ・ステージの欄が無いので、勝敗とスコアだけを送る (キャラは D1 の記録にだけ残る)。
- * v2.1 の試合の項目名 (player1_id / relationships・prereq) は両方の形を読む (実物での確認は docs §8 の確認事項)。
+ * v2.1 の試合の項目名 (player1_id / relationships・prereq) は両方の形を読む。
+ * 実物 (2026-12-07 に preview のアプリで確認): 試合には player1_id・relationships の選手・prereq・completed_at のどれも無い。
+ *   2 人は points_by_participant の並び (1 人目・2 人目。決まっていない側は participant_id が null)、時刻は timestamps の
+ *   started_at (2 人がそろって open になった時刻)・updated_at・underway_at だけ。次の試合は started_at の後先で見分ける (cDownstreamDone)。
+ *   報告の PUT・取り消しの reopen は上の形で通る。決まっていない側に 'null' を送ると 422 (participant_id must be an integer)。
+ *   reopen しても次の試合の結果・選手はそのまま残る (Challonge は止めない)。
  */
 import type { FetchFn } from './oauth.ts';
 import { challongeApi } from './challonge.ts';
@@ -27,6 +32,8 @@ export interface CMatch {
   winner: string | null;
   points: Record<string, number>;
   completedAt: string;
+  /** 2 人がそろって open になった時刻 (timestamps.started_at)。無ければ '' */
+  startedAt?: string;
   /** 始まった (underway_at がある) */
   underway?: boolean;
 }
@@ -58,7 +65,8 @@ export function parseMatch(m: unknown): CMatch | null {
     if (o && str(o.participant_id)) points[String(o.participant_id)] = Array.isArray(o.scores) ? o.scores.reduce((s: number, v) => s + (Number(v) || 0), 0) : 0;
   }
   let p: [string | null, string | null] = [pid('player1'), pid('player2')];
-  if (!p[0] && !p[1] && pbp.length === 2) p = [Object.keys(points)[0] || null, Object.keys(points)[1] || null];
+  // 実物はこの形だけ。並びのまま読む (Object.keys は数字のキーを小さい順に並べ替えるので使わない。片方だけ決まっているときの位置も保つ)
+  if (!p[0] && !p[1] && pbp.length === 2) p = [str((pbp[0] as { participant_id?: unknown } | null)?.participant_id), str((pbp[1] as { participant_id?: unknown } | null)?.participant_id)];
   const ts = (a.timestamps && typeof a.timestamps === 'object' ? a.timestamps : a) as Record<string, unknown>;
   const round = Number(a.round);
   return {
@@ -66,6 +74,7 @@ export function parseMatch(m: unknown): CMatch | null {
     p, prereq: [str(a.player1_prereq_match_id), str(a.player2_prereq_match_id)],
     prereqLoser: [a.player1_is_prereq_match_loser === true, a.player2_is_prereq_match_loser === true],
     winner: str(a.winner_id), points, completedAt: typeof ts.completed_at === 'string' ? ts.completed_at : '',
+    startedAt: typeof ts.started_at === 'string' ? ts.started_at : '',
     underway: !!(ts.underway_at || a.underway_at),
   };
 }
@@ -76,8 +85,13 @@ export function cDownstreamDone(d: CData, m: CMatch): boolean {
   // 次の試合が始まった (underway) か結果が入った
   if (hasPrereq) return d.matches.some((x) => x.id !== m.id && (x.state === 'complete' || !!x.underway) && (x.prereq[0] === m.id || x.prereq[1] === m.id));
   const mine = new Set([m.p[0], m.p[1]].filter(Boolean));
-  return d.matches.some((x) => x.id !== m.id && x.state === 'complete' && (mine.has(x.p[0]) || mine.has(x.p[1]))
-    && (!x.completedAt || !m.completedAt || x.completedAt > m.completedAt));
+  // 実物には前提の項目も completed_at も無い。同じ選手の試合は、後の試合ほど started_at (2 人がそろった時刻) が後になる。
+  // これを見ないと、2 回戦以降は前の回戦の試合 (もう終わっている) を「次の試合」と数えてしまい、直し・取り消しが全部止まる
+  return d.matches.some((x) => {
+    if (x.id === m.id || !(mine.has(x.p[0]) || mine.has(x.p[1]))) return false;
+    if (x.startedAt && m.startedAt) return (x.state === 'complete' || !!x.underway) && x.startedAt > m.startedAt;
+    return x.state === 'complete' && (!x.completedAt || !m.completedAt || x.completedAt > m.completedAt);
+  });
 }
 
 /** ダブルイリミの敗者側で、決勝 (敗者側の最後の回戦) から j 回戦前の負けの順位: 3, 4, 5, 7, 9, 13, 17, 25, … */
@@ -206,6 +220,7 @@ const packM = (x: CMatch): Packed => ({ id: x.id, attributes: {
   player1_prereq_match_id: x.prereq[0], player2_prereq_match_id: x.prereq[1],
   player1_is_prereq_match_loser: x.prereqLoser[0], player2_is_prereq_match_loser: x.prereqLoser[1], winner_id: x.winner,
   points_by_participant: Object.entries(x.points).map(([k, v]) => ({ participant_id: k, scores: [v] })), completed_at: x.completedAt,
+  started_at: x.startedAt || '',
   underway_at: x.underway ? '1' : null,
 } });
 

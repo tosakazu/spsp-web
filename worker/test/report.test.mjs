@@ -203,6 +203,40 @@ test('Challonge の試合: 両方の形 (player1_id / relationships) を読み�
   }
 });
 
+test('Challonge の試合: 実物の形 (2 人は points_by_participant の並びだけ・時刻は started_at だけ) で、次の試合を started_at の後先で見分ける', () => {
+  // 2026-12-07 に preview のアプリで作った 4 人のシングルの応答 (使う項目だけ)。player1_id・relationships の選手・prereq・completed_at は無い
+  const P = [580, 581, 582, 583].map((i, k) => parseParticipant({ id: String(310825000 + i), attributes: { name: 'test' + (k + 1), misc: 'startgg:' + (9000001 + k), seed: k + 1 } }));
+  const participants = new Map(P.map((p) => [p.id, p]));
+  const T = (started, underway = null) => ({ started_at: started, created_at: '2026-12-07T10:49:15.971Z', updated_at: '2026-12-07T10:50:03.376Z', underway_at: underway });
+  const A = { id: '481868713', attributes: { state: 'complete', round: 1, identifier: 'A', winner_id: 310825583, timestamps: T('2026-12-07T10:49:16.073Z'),
+    points_by_participant: [{ participant_id: 310825580, scores: [0] }, { participant_id: 310825583, scores: [2] }] } };
+  const B = { id: '481868714', attributes: { state: 'complete', round: 1, identifier: 'B', winner_id: 310825582, timestamps: T('2026-12-07T10:49:16.082Z'),
+    points_by_participant: [{ participant_id: 310825581, scores: [1] }, { participant_id: 310825582, scores: [2] }] } };
+  const C = (state, winner, scores, underway = null) => ({ id: '481868715', attributes: { state, round: 2, identifier: 'C', winner_id: winner, timestamps: T('2026-12-07T10:50:02.001Z', underway),
+    points_by_participant: [{ participant_id: 310825583, scores: scores[0] }, { participant_id: 310825582, scores: scores[1] }] } });
+  const data = (c) => ({ participants, matches: [A, B, c].map(parseMatch) });
+  // 2 人は並びのまま (ID の小さい順に並べ替えない)
+  assert.deepStrictEqual(parseMatch(C('open', null, [[], []])).p, ['310825583', '310825582']);
+  assert.strictEqual(parseMatch(A).startedAt, '2026-12-07T10:49:16.073Z');
+  // 片方だけ決まっている決勝 (2 人目が null): 位置を保って空き
+  const half = parseMatch({ id: '9', attributes: { state: 'pending', round: 2, winner_id: null, timestamps: T(null),
+    points_by_participant: [{ participant_id: null, scores: [] }, { participant_id: 310825582, scores: [] }] } });
+  assert.deepStrictEqual(half.p, [null, '310825582']);
+  // 決勝がまだ: 1 回戦は直せる
+  let d = data(C('open', null, [[], []]));
+  assert.strictEqual(cSetOf(d, d.matches[0]).downstreamDone, false);
+  // 決勝が始まった・終わった: 1 回戦は止める。決勝そのものは直せる (前の回戦の試合を「次の試合」に数えない)
+  d = data(C('open', null, [[], []], '2026-12-07T10:50:02.500Z'));
+  assert.strictEqual(cSetOf(d, d.matches[0]).downstreamDone, true);
+  d = data(C('complete', 310825583, [[3], [1]]));
+  assert.strictEqual(cSetOf(d, d.matches[0]).downstreamDone, true);
+  assert.strictEqual(cSetOf(d, d.matches[1]).downstreamDone, true);
+  const fin = cSetOf(d, d.matches[2]);
+  assert.strictEqual(fin.downstreamDone, false);
+  assert.deepStrictEqual(fin.remote, R(0, G(0), G(0), G(0), G(1)));
+  assert.deepStrictEqual(fin.slots.map((x) => x.users), [['9000004'], ['9000003']]);
+});
+
 test('Challonge の負けた人の順位: シングル・ダブル (8 人) は start.gg と同じ 1,2,3,4,5,5,7,7', () => {
   assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7].map(losersPlace), [3, 4, 5, 7, 9, 13, 17, 25]);
   const mk = (rounds, n) => ({ participants: new Map(Array.from({ length: n }, (_, i) => [String(i), {}])),
