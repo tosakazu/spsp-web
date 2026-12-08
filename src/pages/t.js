@@ -156,6 +156,11 @@ function render() {
     const lnk = /** @type {HTMLAnchorElement | null} */ (document.getElementById('startgg-link'));
     if (lnk) {
       lnk.href = TOURNEY.startgg_url;
+      // start.gg 以外で開かれた大会は、その大会ページの URL が入っている
+      if (TOURNEY.startgg_url.startsWith('https://hivee.jp/')) {
+        lnk.title = 'Hivee';
+        lnk.setAttribute('aria-label', 'Hivee');
+      }
       lnk.style.display = '';
     }
   }
