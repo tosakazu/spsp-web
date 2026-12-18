@@ -13,6 +13,8 @@
 #                          取得側 (smash_database) にも同じ名前で入れる。[vars] CHALLONGE_NEW_APPS = "1,2" で新しい大会に使う番号を絞れる
 #   CLASS_DONE_KEY         下位クラスの取得側 (smash_database) が class_done で送る鍵。取得側の secret と同じ値。
 #                          未設定なら class_done は internal (取得済みにできないだけで、登録と一覧は動く)
+#   MILU_STARTGG_TOKEN     MiluRank が start.gg の配信台と試合を読むトークン。無ければ STARTGG_PUBLIC_TOKEN を使う (どちらも無ければ読まない)
+#   [vars] MILU_ADMIN_UIDS MiluRank の運営 (start.gg のユーザー ID、カンマ区切り)。大会の登録・試合の無効はこの人だけ
 #
 # Routes (DNS を Cloudflare に移してから有効化する):
 #   本番 = 下の routes (custom_domain)。
@@ -74,6 +76,7 @@ SESSION_TTL_MS = "15552000000"
 STATE_TTL_MS = "1800000"
 # スマッチの一覧を読む URL (docs/smatch_partner.md)。secret SMATCH_IMPORT_TOKEN と両方あるときだけ定期実行が読みに行く (2026-11-15 から)
 SMATCH_IMPORT_URL = "https://smatch-jp.com/api/partner/spsp/players"
+MILU_ADMIN_UIDS = "1941489,1846762"   # とさかず、Atamol
 
 # ── preview (workers.dev で確認する。本番と別の D1) ──
 [env.preview]
@@ -108,6 +111,7 @@ CARD_OPEN_EDIT = "1"           # preview だけ: カードの設定をログイ�
 CARD_STICKERS_PREVIEW = "1"    # preview だけ: 選手のデータに大会シールが無ければ、サイトに置いたプレビュー用の判定 (data/stickers_preview/) で持ち物を確かめる
 # スマッチとの連携 (docs/smatch_partner.md)。preview には定期実行が無いので読みに行かない (表示の確認用に D1 へ見本を入れてある)。
 SMATCH_IMPORT_URL = "https://smatch-jp.com/api/partner/spsp/players"
+MILU_ADMIN_UIDS = "1941489,1846762"   # とさかず、Atamol
 SITE_PREFIX = "/jp"
 TS_OFFSET = "+09:00"
 SESSION_TTL_MS = "15552000000"

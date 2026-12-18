@@ -60,6 +60,10 @@ export interface Env {
   STARTGG_PUBLIC_TOKEN?: string;
   /** VAPID の連絡先 (mailto: か https:)。[vars] */
   VAPID_SUBJECT?: string;
+  /** MiluRank が start.gg の配信台と試合を読むトークン (secret)。無ければ STARTGG_PUBLIC_TOKEN */
+  MILU_STARTGG_TOKEN?: string;
+  /** MiluRank の運営 (start.gg のユーザー ID、カンマ区切り)。[vars] */
+  MILU_ADMIN_UIDS?: string;
 }
 
 /** developer.start.gg/docs/oauth/ の記載どおり。authorize 側は api. が付かない点に注意。 */
@@ -230,6 +234,8 @@ export interface Config {
   smatchImportToken?: string;
   smatchExportTokens?: string[];
   hiveeExportTokens?: string[];
+  miluToken?: string;
+  miluAdmins?: string[];
 }
 
 function intOr(v: string | undefined, dflt: number): number {
@@ -273,6 +279,8 @@ export function configFromEnv(env: Env): Config {
     smatchImportToken: env.SMATCH_IMPORT_TOKEN || undefined,
     smatchExportTokens: String(env.SMATCH_EXPORT_TOKENS || '').split(',').map((s) => s.trim()).filter(Boolean),
     hiveeExportTokens: String(env.HIVEE_EXPORT_TOKENS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    miluToken: env.MILU_STARTGG_TOKEN || env.STARTGG_PUBLIC_TOKEN || undefined,
+    miluAdmins: String(env.MILU_ADMIN_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
 

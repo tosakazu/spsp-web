@@ -54,6 +54,7 @@ has no `action`. CORS is `*`; auth travels in the body (no cookies). Body limit 
 | Character votes | `vote` | Eligibility is checked against public player data from `DATA_ORIGIN`. (`vote.ts`) |
 | Class brackets (Challonge) | `challonge_begin`, `challonge_token`, `challonge_me`, `challonge_app`, `class_create`, `class_mine`, `class_delete`, `class_waitlist` (`GET /api/class_waitlist`), `class_done` | TOs create lower-class brackets on their own Challonge account. start.gg and Challonge tokens are used per request and never stored. `class_done` is key-protected and called by the data importer. See [docs/class_bracket_design.md](../docs/class_bracket_design.md). |
 | Posts | `post` | Ported but not public yet. (`post.ts`) |
+| MiluRank | `milu_view`, `milu_me`, `milu_bet`, `milu_board`, `milu_events`, `milu_event_board`, `milu_user`, `milu_admin` | Betting site points on stream matches and the viewers' rating ([docs/milurank_design.md](../docs/milurank_design.md)). `milu_view` reads start.gg when due (one reader per event every 10 s, D1 lock) and the cron trigger does the same every minute, so results settle without viewers. `milu_admin` is for the uids in `MILU_ADMIN_UIDS`, and an event's operators may only press start. (`milurank.ts`, `milu_core.ts`, `milu_store.ts`, `milu_startgg.ts`) |
 | Logging / export | `client_error`, `export_votes` (`GET /api/export/votes`), `export_errors` (`GET /api/export/errors`) | Failures are logged to D1 with codes only (no tokens or secrets). Exports are key-protected and read by the build. |
 | CSP reports | `POST /api/csp-report` (sent by browsers), `csp_export` | Violations of the site CSP are counted per (directive, blocked origin or inline/eval, path); query strings are not stored. Capped at 500 keys and 60 reports per IP per minute. `csp_export` uses the export key. (`csp.ts`) |
 
@@ -68,6 +69,7 @@ has no `action`. CORS is `*`; auth travels in the body (no cookies). Body limit 
 | `class_brackets`, `class_actions` | registered lower-class brackets (soft delete via `deleted_at`) and rate-limit log (0003, 0004) |
 | `title_owned` | owned title bits and draw counts per player (0005, 0007, 0008) |
 | `csp_reports` | aggregated CSP violation reports (0006) |
+| `milu_events`, `milu_sets`, `milu_bets`, `milu_wallets`, `milu_ratings`, `milu_titles`, `milu_ledger` | MiluRank (0033). The CHECKs (points >= 0, a bet changed at most once) make a failing batch roll back |
 
 Session tokens are stateless, so there is no session table.
 
@@ -78,10 +80,10 @@ applied to the remote database by a maintainer before (or together with) the dep
 
 - **Vars** (public, in `wrangler.toml`, per environment): `STARTGG_CLIENT_ID`, `REDIRECT_URI`,
   `CHALLONGE_REDIRECT_URI`, `CSP_MODE` (`report-only` / `enforce`, the site CSP; the string is `SITE_CSP` in `src/index.ts`, and `scripts/assemble_dist.sh` writes it into `_headers` for static assets), `DATA_ORIGIN` (URL, or `assets:/<prefix>` to read from the Worker's own
-  assets), `SITE_PREFIX`, `TS_OFFSET`, `SESSION_TTL_MS`, `STATE_TTL_MS`, `VOTE_TESTER_UIDS`.
+  assets), `SITE_PREFIX`, `TS_OFFSET`, `SESSION_TTL_MS`, `STATE_TTL_MS`, `VOTE_TESTER_UIDS`, `MILU_ADMIN_UIDS` (MiluRank staff, start.gg user ids).
 - **Secrets** (set with `wrangler secret put`, never committed): `STARTGG_CLIENT_SECRET`,
   `SESSION_SECRET`, `EXPORT_KEY` (optional), `CHALLONGE_CLIENT_ID`, `CHALLONGE_CLIENT_SECRET` (and optionally `CHALLONGE_CLIENT_ID_<n>` / `CHALLONGE_CLIENT_SECRET_<n>`, n = 1–9: more Challonge apps, one per tournament, because Challonge limits requests per app),
-  `TITLE_SYNC_KEY`, `CLASS_DONE_KEY`. A missing secret makes only the dependent actions return `internal`.
+  `TITLE_SYNC_KEY`, `CLASS_DONE_KEY`, `MILU_STARTGG_TOKEN` (MiluRank reads start.gg with it, falling back to `STARTGG_PUBLIC_TOKEN`. Without either, MiluRank does not read start.gg). A missing secret makes only the dependent actions return `internal`.
 - **Environments**: default = production (`spsp-web`, custom domain `spsp.games`);
   `preview` = `spsp-web-preview` on workers.dev with its own D1 and start.gg app;
   `na` = a separate North America Worker (not in use; production serves `/na/` from the main Worker).
