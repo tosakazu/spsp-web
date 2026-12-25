@@ -109,9 +109,13 @@ export function rawPost(env, body) {
 }
 
 /** 署名済み state を 1 つ発行する。 */
+// 既定の nonce は呼ぶたびに変える。state は nonce・戻り先・flow・発行時刻だけで決まるので、
+// 同じミリ秒に同じ nonce で 2 つ作ると同じ文字列になり、2 つ目が「使用済み」で落ちる (速い機械で起きる)。
+let nonceSeq = 0;
+
 export async function beginState(env, nonce, returnPath) {
   const res = await rawPost(env, {
-    action: 'begin_login', nonce: nonce || 'N', returnPath: returnPath || '/spsp/vote.html',
+    action: 'begin_login', nonce: nonce || 'N' + (++nonceSeq), returnPath: returnPath || '/spsp/vote.html',
   });
   if (!res.ok) throw new Error('begin_login failed: ' + JSON.stringify(res));
   return res.state;
