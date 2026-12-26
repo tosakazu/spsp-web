@@ -16,6 +16,8 @@ import { configFromEnv } from './config.ts';
 import { D1Store } from './db.ts';
 import { runReportAutoStart, runReportEntrants } from './api/report.ts';
 import { runSmatchImport } from './api/smatch.ts';
+import { MiluStore } from './api/milu_store.ts';
+import { runMiluSync } from './api/milurank.ts';
 
 /**
  * 旧 URL (spsp.games 直下 / gh-pages の /spsp/ 直下にあったもの) の先頭セグメント。
@@ -150,6 +152,7 @@ export default {
         fetch: (input, init) => fetch(input, init),
         dataFetch: makePublicFetch(env, request),
         now: () => Date.now(),
+        milu: new MiluStore(env.DB),
       };
       return handleApiRequest(ctx, request);
     }
@@ -206,6 +209,14 @@ export default {
       ctx.waitUntil(runSmatchImport(cfg, new D1Store(env.DB), (input, init) => fetch(input, init), (path) => fetch(origin + path, { headers: { Accept: 'application/json' } }), Date.now())
         .then((r) => { if (r.code !== 'skip') console.log('smatch_import', r.code, r.n); })
         .catch((e) => console.log('smatch_import error', String(e))));
+    }
+    // MiluRank: 見ている人がいなくても、終わった試合を精算する (api/milurank.ts)
+    if (cfg.miluToken) {
+      const origin = String(env.DATA_ORIGIN || '').replace(/\/+$/, '');
+      ctx.waitUntil(runMiluSync({ cfg, milu: new MiluStore(env.DB), fetch: (input, init) => fetch(input, init),
+        dataFetch: (path) => fetch(origin + path, { headers: { Accept: 'application/json' } }) }, Date.now())
+        .then((r) => { for (const x of r) if (x.code !== 'ok' || x.settled) console.log('milu_sync', x.code, x.sets, x.settled, x.note || ''); })
+        .catch((e) => console.log('milu_sync error', String(e))));
     }
   },
 } satisfies ExportedHandler<Env>;

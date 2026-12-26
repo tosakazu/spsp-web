@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="page.milurank.title">MiluRank — SPSP</title>
+<meta name="description" content="大型大会の配信台の試合の勝敗を、サイト内のポイントを賭けて予想する。的中の具合でレートとランクが付く。" data-i18n-attr="content:page.milurank.description">
+<link rel="stylesheet" href="../css/milurank.css">
+<link rel="stylesheet" href="../region/site.css">
+</head>
+<body>
+
+<div id="nav-root"></div>
+<script src="../region/config.js"></script>
+<script src="../i18n/ja.js"></script>
+<script src="../region/i18n.js"></script>
+
+<!-- The panels are filled by src/pages/milurank.js -->
+<main class="ml">
+  <h1 class="ml-title">MiluRank</h1>
+  <p class="ml-lead" data-i18n="milurank.lead">大型大会の配信台の試合の勝敗を、サイト内のポイントを賭けて予想します。受付は試合の開始から 3 分です。ポイントは換金できません。</p>
+  <div class="ml-account" id="ml-account"><span class="ml-muted" data-i18n="common.loading">読み込み中…</span></div>
+  <div class="ml-toast" id="ml-toast" hidden></div>
+  <nav class="ml-tabs" role="tablist">
+    <button type="button" role="tab" data-tab="live" data-i18n="milurank.tab.live">ライブ</button>
+    <button type="button" role="tab" data-tab="board" data-i18n="milurank.tab.board">順位</button>
+    <button type="button" role="tab" data-tab="events" data-i18n="milurank.tab.events">大会別</button>
+    <button type="button" role="tab" data-tab="me" data-i18n="milurank.tab.me">アカウント</button>
+    <button type="button" role="tab" data-tab="admin" data-i18n="milurank.tab.admin" hidden>運営</button>
+  </nav>
+  <section class="ml-panel" id="ml-live" data-panel="live"></section>
+  <section class="ml-panel" id="ml-board" data-panel="board" hidden></section>
+  <section class="ml-panel" id="ml-events" data-panel="events" hidden></section>
+  <section class="ml-panel" id="ml-me" data-panel="me" hidden></section>
+  <section class="ml-panel" id="ml-admin" data-panel="admin" hidden></section>
+</main>
+
+<script src="../assets/milurank.js"></script>
+</body>
+</html>

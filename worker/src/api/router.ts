@@ -41,6 +41,9 @@ import { err, isErr } from './respond.ts';
 import { handleBeginLogin, verifySessionToken } from './session.ts';
 import type { DataFetch } from './vote.ts';
 import { handleVote } from './vote.ts';
+import type { MiluStore } from './milu_store.ts';
+import type { MiluDeps } from './milurank.ts';
+import { handleMiluAdmin, handleMiluBet, handleMiluBoard, handleMiluEventBoard, handleMiluEvents, handleMiluMe, handleMiluUser, handleMiluView } from './milurank.ts';
 
 /** ハンドラが要るもの一式。テストでは fetch / dataFetch / now を差し替える。 */
 export interface ApiContext {
@@ -49,6 +52,7 @@ export interface ApiContext {
   fetch: FetchFn;
   dataFetch: DataFetch;
   now: () => number;
+  milu?: MiluStore;
 }
 
 /** POST body の上限 (投稿本文 1000 文字 + token 等で十分)。 */
@@ -225,6 +229,26 @@ export async function dispatch(ctx: ApiContext, req: unknown): Promise<ApiBody> 
         res = await handleReportManualCreate(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
       case 'report_manual_cancel':
         res = await handleReportManualCancel(ctx.cfg, ctx.store, ctx.fetch, r, now); break;
+      case 'milu_view':
+      case 'milu_me':
+      case 'milu_bet':
+      case 'milu_board':
+      case 'milu_event_board':
+      case 'milu_events':
+      case 'milu_user':
+      case 'milu_admin': {
+        if (!ctx.milu) return err('not_ready', 'MiluRank はまだ使えません。').body;
+        const d: MiluDeps = { cfg: ctx.cfg, milu: ctx.milu, fetch: ctx.fetch, dataFetch: ctx.dataFetch };
+        // 読むだけの action は記録しない (milu_view は数秒ごとに来る)
+        if (action === 'milu_view') return (await handleMiluView(d, r, now)).body;
+        if (action === 'milu_board') return (await handleMiluBoard(d, r, now)).body;
+        if (action === 'milu_event_board') return (await handleMiluEventBoard(d, r)).body;
+        if (action === 'milu_events') return (await handleMiluEvents(d)).body;
+        if (action === 'milu_user') return (await handleMiluUser(d, r, now)).body;
+        if (action === 'milu_me') return (await handleMiluMe(d, r, now)).body;
+        res = action === 'milu_bet' ? await handleMiluBet(d, r, now) : await handleMiluAdmin(d, r, now);
+        break;
+      }
       case 'class_waitlist':
         return (await handleClassWaitlist(ctx.store)).body;   // 読むだけ (だれでも)。記録しない
       case 'class_done':

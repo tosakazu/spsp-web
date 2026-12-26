@@ -1,0 +1,104 @@
+/* Scoped under main.ml so the nav is not touched */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
+  background: #fff; color: #111827; font-size: 14px; -webkit-text-size-adjust: 100%;
+}
+main.ml { max-width: 760px; margin: 0 auto; padding: 16px 14px 48px; }
+.ml .ml-title { font-size: 22px; font-weight: 800; margin: 4px 0 2px; letter-spacing: .02em; }
+.ml .ml-lead { color: #6b7280; font-size: 13px; line-height: 1.7; margin: 0 0 12px; }
+.ml .ml-muted { color: #6b7280; }
+.ml button { font-family: inherit; cursor: pointer; }
+.ml .ml-btn {
+  padding: 8px 14px; font-size: 13.5px; font-weight: 700; color: #fff; background: #111827;
+  border: 0; border-radius: 8px;
+}
+.ml .ml-btn:disabled { opacity: .5; cursor: default; }
+.ml .ml-btn.sub { background: #fff; color: #374151; border: 1px solid #d1d5db; }
+.ml .ml-btn.mini { padding: 4px 10px; font-size: 12px; }
+.ml .ml-btn.danger { background: #b91c1c; }
+
+.ml .ml-account {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; margin: 0 0 10px;
+  border: 1px solid #e5e7eb; border-radius: 10px; background: #f9fafb;
+}
+.ml .ml-account .ml-name { font-weight: 800; }
+.ml .ml-account .ml-pts { font-variant-numeric: tabular-nums; font-weight: 700; }
+.ml .ml-toast { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: #ecfdf5; color: #065f46; font-size: 13px; }
+.ml .ml-toast.err { background: #fef2f2; color: #991b1b; }
+
+.ml .ml-tier { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 800; color: #fff; }
+.ml .ml-tier.bronze { background: #a16207; }
+.ml .ml-tier.silver { background: #6b7280; }
+.ml .ml-tier.gold { background: #ca8a04; }
+.ml .ml-tier.platinum { background: #0e7490; }
+.ml .ml-tier.diamond { background: #4f46e5; }
+.ml .ml-tier.master { background: linear-gradient(90deg, #b91c1c, #7c3aed); }
+.ml .ml-pro { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid #b91c1c; border-radius: 4px; color: #b91c1c; font-size: 11px; font-weight: 800; }
+
+.ml .ml-tabs { display: flex; gap: 4px; border-bottom: 1px solid #e5e7eb; margin: 0 0 12px; overflow-x: auto; }
+.ml .ml-tabs button {
+  padding: 8px 12px; font-size: 13.5px; font-weight: 700; color: #6b7280; background: none; border: 0;
+  border-bottom: 2px solid transparent; white-space: nowrap;
+}
+.ml .ml-tabs button[aria-selected="true"] { color: #111827; border-bottom-color: #111827; }
+
+.ml .ml-event { margin: 0 0 18px; }
+.ml .ml-event h2 { font-size: 15px; margin: 0 0 8px; }
+.ml .ml-stream { font-size: 12px; font-weight: 700; color: #6b7280; margin: 10px 0 6px; }
+.ml .ml-set { border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; }
+.ml .ml-set.open { border-color: #111827; box-shadow: 0 0 0 1px #111827 inset; }
+.ml .ml-set-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #6b7280; margin: 0 0 6px; }
+.ml .ml-state { font-weight: 700; color: #374151; font-variant-numeric: tabular-nums; }
+.ml .ml-set.open .ml-state { color: #b91c1c; }
+.ml .ml-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ml .ml-side { border-radius: 8px; padding: 8px 10px; background: #f9fafb; border: 1px solid transparent; }
+.ml .ml-side.win { background: #fef2f2; border-color: #fecaca; }
+.ml .ml-side.mine { border-color: #111827; }
+.ml .ml-side-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ml .ml-side-name { font-weight: 800; font-size: 15px; word-break: break-all; min-width: 0; }
+.ml .ml-odds { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ml .ml-side-pool { font-size: 12px; color: #4b5563; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.ml .ml-prob-text { display: flex; justify-content: space-between; font-size: 12px; color: #6b7280; margin: 8px 0 3px; font-variant-numeric: tabular-nums; }
+.ml .ml-prob-text span:first-child, .ml .ml-prob-text span:last-child { color: #374151; font-weight: 700; }
+.ml .ml-prob { height: 6px; border-radius: 3px; background: #e5e7eb; overflow: hidden; }
+.ml .ml-prob > span { display: block; height: 100%; background: #6b7280; }
+.ml .ml-bet { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.ml .ml-bet input[type="number"] { width: 90px; padding: 6px 8px; font-size: 14px; border: 1px solid #d1d5db; border-radius: 6px; }
+.ml .ml-bet .ml-quick { padding: 4px 8px; font-size: 12px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; }
+.ml .ml-bet-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.ml .ml-bet-sides .ml-btn { width: 100%; padding: 10px 8px; word-break: break-all; }
+.ml .ml-mine { font-size: 13px; font-weight: 600; margin-top: 8px; }
+.ml .ml-note { font-size: 12px; color: #6b7280; margin-top: 6px; }
+.ml .ml-staff { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e5e7eb; }
+
+.ml table.ml-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ml table.ml-table th, .ml table.ml-table td { padding: 6px 6px; border-bottom: 1px solid #f3f4f6; text-align: left; }
+.ml table.ml-table th { font-size: 12px; color: #6b7280; font-weight: 700; white-space: nowrap; }
+.ml table.ml-table td.num, .ml table.ml-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ml table.ml-table a { color: inherit; }
+.ml .ml-sub { font-size: 13px; color: #6b7280; margin: 0 0 8px; }
+.ml .ml-list a { display: block; padding: 8px 0; border-bottom: 1px solid #f3f4f6; color: inherit; text-decoration: none; }
+.ml .ml-list a:hover { background: #f9fafb; }
+.ml .ml-back { display: inline-block; margin: 0 0 8px; font-size: 13px; color: #374151; }
+
+.ml .ml-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; margin: 0 0 12px; }
+.ml .ml-big { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ml .ml-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.ml h3 { font-size: 14px; margin: 14px 0 6px; }
+
+.ml .ml-form { display: grid; gap: 8px; margin: 0 0 14px; }
+.ml .ml-form input[type="text"], .ml .ml-form input[type="number"] { width: 100%; padding: 7px 9px; font-size: 14px; border: 1px solid #d1d5db; border-radius: 6px; }
+.ml .ml-form label { font-size: 12.5px; color: #374151; }
+.ml .ml-form input.ml-short { width: 90px; }
+.ml .ml-ad-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+.ml .ml-ad-ops { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ml .ml-ad-state { font-size: 12px; font-weight: 700; color: #6b7280; }
+.ml .ml-ad-state.on { color: #065f46; }
+.ml .ml-phases label { display: block; font-size: 13px; padding: 2px 0; }
+.ml .ml-registered { font-size: 12px; font-weight: 700; color: #065f46; background: #ecfdf5; padding: 1px 6px; border-radius: 4px; }
+
+@media (max-width: 480px) {
+  .ml .ml-side-name { font-size: 14px; }
+}

@@ -12,7 +12,8 @@ export type ErrorCode =
   | 'not_admin' | 'duplicate' | 'startgg_error' | 'not_found' | 'challonge_auth' | 'challonge_error' | 'already_imported'
   | 'title_not_owned'
   | 'sticker_not_owned'
-  | 'report_closed' | 'provider_error' | 'not_ready' | 'not_allowed' | 'busy' | 'locked' | 'no_grant';
+  | 'report_closed' | 'provider_error' | 'not_ready' | 'not_allowed' | 'busy' | 'locked' | 'no_grant'
+  | 'bet_closed' | 'no_points' | 'bet_locked';
 
 export interface OkBody { ok: true; [k: string]: unknown }
 /** 失敗でも添える情報があることがある (class_create: 作れたトーナメントの challonge:{id,url})。 */
