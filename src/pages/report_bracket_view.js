@@ -112,7 +112,19 @@ export function renderGroup(r, t) {
   return h + side(1) + side(-1);
 }
 
-function slotLabel(x, byId, ents, t) {
+/** 枠の出どころ。不戦勝の試合 (表に出さない) の勝者なら、その試合の空きでない方の枠までさかのぼる (敗者側 1 回戦 = 勝者側の試合の敗者) */
+function sourceOf(x, byId) {
+  for (let n = 0; n < 64 && !x.e && x.pt === 'set' && x.pp !== 2; n++) {
+    const p = byId.get(x.pi);
+    const from = p && isBye(p) ? p.sl.find((y) => y.pt !== 'bye') : null;
+    if (!from) break;
+    x = from;
+  }
+  return x;
+}
+
+function slotLabel(slot, byId, ents, t) {
+  const x = sourceOf(slot, byId);
   if (x.e) return ents[x.e] || '?';
   if (x.pt === 'set') {
     const p = byId.get(x.pi);
